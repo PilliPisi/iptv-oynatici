@@ -17,6 +17,7 @@ String normalizeText(String s) {
 }
 
 String _s(dynamic v) => v == null ? '' : v.toString().trim();
+int _i(dynamic v) => int.tryParse(_s(v)) ?? 0;
 
 class Account {
   final String server;
@@ -74,6 +75,68 @@ class Channel {
   }) : search = normalizeText(name);
 }
 
+class Movie {
+  final int id;
+  final String name;
+  final String poster;
+  final String categoryId;
+  final String ext;
+  final int added;
+  final String search;
+
+  Movie({
+    required this.id,
+    required this.name,
+    required this.poster,
+    required this.categoryId,
+    required this.ext,
+    required this.added,
+  }) : search = normalizeText(name);
+}
+
+class Series {
+  final int id;
+  final String name;
+  final String cover;
+  final String categoryId;
+  final String plot;
+  final String search;
+
+  Series({
+    required this.id,
+    required this.name,
+    required this.cover,
+    required this.categoryId,
+    required this.plot,
+  }) : search = normalizeText(name);
+}
+
+class Episode {
+  final int id;
+  final String title;
+  final int season;
+  final int number;
+  final String ext;
+  final String image;
+  final int added;
+  final int durationSecs;
+  final int seriesId;
+  final String seriesName;
+
+  const Episode({
+    required this.id,
+    required this.title,
+    required this.season,
+    required this.number,
+    required this.ext,
+    required this.image,
+    required this.added,
+    required this.durationSecs,
+    required this.seriesId,
+    required this.seriesName,
+  });
+}
+
 List<Channel> parseChannels(String body) {
   final data = jsonDecode(body);
   if (data is! List) return [];
@@ -92,6 +155,46 @@ List<Channel> parseChannels(String body) {
   return out;
 }
 
+List<Movie> parseMovies(String body) {
+  final data = jsonDecode(body);
+  if (data is! List) return [];
+  final out = <Movie>[];
+  for (final e in data) {
+    if (e is! Map) continue;
+    final id = int.tryParse(_s(e['stream_id']));
+    if (id == null) continue;
+    final ext = _s(e['container_extension']);
+    out.add(Movie(
+      id: id,
+      name: _s(e['name']),
+      poster: _s(e['stream_icon']),
+      categoryId: _s(e['category_id']),
+      ext: ext.isEmpty ? 'mp4' : ext,
+      added: _i(e['added']),
+    ));
+  }
+  return out;
+}
+
+List<Series> parseSeries(String body) {
+  final data = jsonDecode(body);
+  if (data is! List) return [];
+  final out = <Series>[];
+  for (final e in data) {
+    if (e is! Map) continue;
+    final id = int.tryParse(_s(e['series_id']));
+    if (id == null) continue;
+    out.add(Series(
+      id: id,
+      name: _s(e['name']),
+      cover: _s(e['cover']),
+      categoryId: _s(e['category_id']),
+      plot: _s(e['plot']),
+    ));
+  }
+  return out;
+}
+
 List<ChannelCategory> parseCategories(String body) {
   final data = jsonDecode(body);
   if (data is! List) return [];
@@ -105,21 +208,75 @@ List<ChannelCategory> parseCategories(String body) {
   return out;
 }
 
+/// get_series_info cevabından bölümleri çıkarır (sezon, bölüm sırasına göre).
+List<Episode> parseEpisodes(
+    String body, int seriesId, String seriesName, String fallbackImage) {
+  final data = jsonDecode(body);
+  if (data is! Map) return [];
+  final rows = <Map>[];
+  void collect(dynamic v) {
+    if (v is List) {
+      for (final x in v) {
+        collect(x);
+      }
+    } else if (v is Map) {
+      if (v.containsKey('id')) {
+        rows.add(v);
+      } else {
+        for (final x in v.values) {
+          collect(x);
+        }
+      }
+    }
+  }
+
+  collect(data['episodes']);
+  final out = <Episode>[];
+  for (final r in rows) {
+    final id = _i(r['id']);
+    if (id == 0) continue;
+    final Map info = r['info'] is Map ? r['info'] as Map : const {};
+    final ext = _s(r['container_extension']);
+    final img = _s(info['movie_image']);
+    out.add(Episode(
+      id: id,
+      title: _s(r['title']),
+      season: _i(r['season']),
+      number: _i(r['episode_num']),
+      ext: ext.isEmpty ? 'mp4' : ext,
+      image: img.isEmpty ? fallbackImage : img,
+      added: _i(r['added']),
+      durationSecs: _i(info['duration_secs']),
+      seriesId: seriesId,
+      seriesName: seriesName,
+    ));
+  }
+  out.sort((a, b) {
+    final c = a.season.compareTo(b.season);
+    return c != 0 ? c : a.number.compareTo(b.number);
+  });
+  return out;
+}
+
 class XtreamClient {
   final Account account;
   XtreamClient(this.account);
 
-  Uri _api(String action) {
+  Uri _api(String action, Map<String, String> extra) {
     final base = Uri.parse('${account.server}/player_api.php');
     return base.replace(queryParameters: {
       'username': account.username,
       'password': account.password,
       if (action.isNotEmpty) 'action': action,
+      ...extra,
     });
   }
 
-  Future<String> fetch(String action) async {
-    final res = await http.get(_api(action)).timeout(const Duration(seconds: 60));
+  Future<String> fetch(String action,
+      {Map<String, String> extra = const {}}) async {
+    final res = await http
+        .get(_api(action, extra))
+        .timeout(const Duration(seconds: 90));
     if (res.statusCode != 200) {
       throw Exception('Sunucu ${res.statusCode} cevabı verdi');
     }
@@ -142,9 +299,14 @@ class XtreamClient {
     }
   }
 
-  String streamUrl(Channel c, {String ext = 'm3u8'}) {
-    final u = Uri.encodeComponent(account.username);
-    final p = Uri.encodeComponent(account.password);
-    return '${account.server}/live/$u/$p/${c.id}.$ext';
-  }
+  String get _cred =>
+      '${Uri.encodeComponent(account.username)}/${Uri.encodeComponent(account.password)}';
+
+  String streamUrl(Channel c, {String ext = 'ts'}) =>
+      '${account.server}/live/$_cred/${c.id}.$ext';
+
+  String movieUrl(Movie m) => '${account.server}/movie/$_cred/${m.id}.${m.ext}';
+
+  String episodeUrl(Episode e) =>
+      '${account.server}/series/$_cred/${e.id}.${e.ext}';
 }

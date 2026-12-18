@@ -7,12 +7,37 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'xtream.dart';
 
-/// Giriş bilgisi, favoriler ve son izlenenleri saklar.
+/// İzleme durumu: hiç izlenmedi / yarım bırakıldı / bitti (%90 ve üstü).
+enum Watch { none, partial, done }
+
+class Progress {
+  final int pos; // milisaniye
+  final int dur; // milisaniye
+  final int ts; // en son izlenme zamanı
+  final Map<String, dynamic> snap;
+
+  const Progress(this.pos, this.dur, this.ts, this.snap);
+
+  Map<String, dynamic> toJson() =>
+      {'pos': pos, 'dur': dur, 'ts': ts, 'snap': snap};
+
+  factory Progress.fromJson(Map<String, dynamic> j) => Progress(
+        (j['pos'] as num).toInt(),
+        (j['dur'] as num).toInt(),
+        (j['ts'] as num).toInt(),
+        Map<String, dynamic>.from(j['snap'] as Map),
+      );
+}
+
+/// Giriş bilgisi, favoriler, izleme ilerlemesi ve ses seviyesini saklar.
+/// Anahtarlar: 'live:ID', 'movie:ID', 'series:ID', 'episode:ID'.
 class Store extends ChangeNotifier {
   final SharedPreferences _p;
   Account? account;
-  final Set<int> favorites = {};
-  final List<int> recents = [];
+  final Set<String> favs = {};
+  final Map<String, Map<String, dynamic>> favSnaps = {};
+  final Map<String, Progress> progress = {};
+  double volume = 100;
 
   Store._(this._p);
 
@@ -24,10 +49,27 @@ class Store extends ChangeNotifier {
         s.account = Account.fromJson(jsonDecode(raw) as Map<String, dynamic>);
       } catch (_) {}
     }
-    s.favorites.addAll(
-        (s._p.getStringList('favorites') ?? []).map(int.tryParse).whereType<int>());
-    s.recents.addAll(
-        (s._p.getStringList('recents') ?? []).map(int.tryParse).whereType<int>());
+    // Eski sürümden gelen kanal favorileri
+    for (final v in s._p.getStringList('favorites') ?? <String>[]) {
+      final id = int.tryParse(v);
+      if (id != null) s.favs.add('live:$id');
+    }
+    s.favs.addAll(s._p.getStringList('favs2') ?? <String>[]);
+    try {
+      final sn = s._p.getString('fav_snaps');
+      if (sn != null) {
+        (jsonDecode(sn) as Map<String, dynamic>).forEach((k, v) {
+          s.favSnaps[k] = Map<String, dynamic>.from(v as Map);
+        });
+      }
+      final pr = s._p.getString('progress');
+      if (pr != null) {
+        (jsonDecode(pr) as Map<String, dynamic>).forEach((k, v) {
+          s.progress[k] = Progress.fromJson(Map<String, dynamic>.from(v as Map));
+        });
+      }
+    } catch (_) {}
+    s.volume = s._p.getDouble('volume') ?? 100;
     return s;
   }
 
@@ -41,22 +83,58 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool isFav(int id) => favorites.contains(id);
+  bool isFav(String key) => favs.contains(key);
 
-  Future<void> toggleFav(int id) async {
-    if (!favorites.remove(id)) favorites.add(id);
-    await _p.setStringList('favorites', favorites.map((e) => '$e').toList());
+  Future<void> toggleFav(String key, {Map<String, dynamic>? snap}) async {
+    if (favs.remove(key)) {
+      favSnaps.remove(key);
+    } else {
+      favs.add(key);
+      if (snap != null && key.startsWith('episode:')) favSnaps[key] = snap;
+    }
+    notifyListeners();
+    await _p.setStringList('favs2', favs.toList());
+    await _p.setString('fav_snaps', jsonEncode(favSnaps));
   }
 
-  Future<void> addRecent(int id) async {
-    recents.remove(id);
-    recents.insert(0, id);
-    if (recents.length > 30) recents.removeRange(30, recents.length);
-    await _p.setStringList('recents', recents.map((e) => '$e').toList());
+  Watch watchOf(String key) {
+    final p = progress[key];
+    if (p == null || p.dur <= 0) return Watch.none;
+    if (p.pos >= p.dur * 0.9) return Watch.done;
+    if (p.pos >= 10000) return Watch.partial;
+    return Watch.none;
+  }
+
+  double fractionOf(String key) {
+    final p = progress[key];
+    if (p == null || p.dur <= 0) return 0;
+    return (p.pos / p.dur).clamp(0.0, 1.0).toDouble();
+  }
+
+  /// İlerlemeyi kaydeder. Ekranı yeniden çizdirmez; oynatıcıdan çıkınca liste yenilenir.
+  Future<void> saveProgress(
+      String key, Duration pos, Duration dur, Map<String, dynamic> snap) async {
+    if (dur <= Duration.zero) return;
+    progress[key] = Progress(pos.inMilliseconds, dur.inMilliseconds,
+        DateTime.now().millisecondsSinceEpoch, snap);
+    if (progress.length > 300) {
+      final sorted = progress.entries.toList()
+        ..sort((a, b) => b.value.ts.compareTo(a.value.ts));
+      for (final e in sorted.skip(300)) {
+        progress.remove(e.key);
+      }
+    }
+    await _p.setString(
+        'progress', jsonEncode(progress.map((k, v) => MapEntry(k, v.toJson()))));
+  }
+
+  Future<void> saveVolume(double v) async {
+    volume = v;
+    await _p.setDouble('volume', v);
   }
 }
 
-/// Kanal listesini cihaza kaydeder; uygulama ikinci açılışta listeyi anında gösterir.
+/// Listeleri cihaza kaydeder; uygulama ikinci açılışta listeleri anında gösterir.
 class DiskCache {
   static Future<File> _file(String name) async {
     final d = await getApplicationSupportDirectory();
