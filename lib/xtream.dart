@@ -53,10 +53,10 @@ class Account {
       );
 }
 
-class Category {
+class ChannelCategory {
   final String id;
   final String name;
-  const Category(this.id, this.name);
+  const ChannelCategory(this.id, this.name);
 }
 
 class Channel {
@@ -92,15 +92,15 @@ List<Channel> parseChannels(String body) {
   return out;
 }
 
-List<Category> parseCategories(String body) {
+List<ChannelCategory> parseCategories(String body) {
   final data = jsonDecode(body);
   if (data is! List) return [];
-  final out = <Category>[];
+  final out = <ChannelCategory>[];
   for (final e in data) {
     if (e is! Map) continue;
     final id = _s(e['category_id']);
     if (id.isEmpty) continue;
-    out.add(Category(id, _s(e['category_name'])));
+    out.add(ChannelCategory(id, _s(e['category_name'])));
   }
   return out;
 }

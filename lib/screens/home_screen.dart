@@ -17,7 +17,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   List<Channel> _all = [];
-  List<Category> _cats = [];
+  List<ChannelCategory> _cats = [];
   Map<int, Channel> _byId = {};
   List<Channel> _visible = [];
   String _catId = 'all'; // 'all', 'fav', 'recent' veya kategori numarası
@@ -73,7 +73,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _apply(List<Channel> chs, List<Category> cts) {
+  void _apply(List<Channel> chs, List<ChannelCategory> cts) {
     setState(() {
       _all = chs;
       _cats = cts;
