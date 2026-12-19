@@ -4,7 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:ota_update/ota_update.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// Derleme numarası; GitHub'daki derleme sırasında yazılır (yerelde 0).
 const int kBuild = int.fromEnvironment('BUILD_NUMBER', defaultValue: 0);
@@ -103,52 +104,73 @@ class _UpdateDialog extends StatefulWidget {
 }
 
 class _UpdateDialogState extends State<_UpdateDialog> {
+  static const _ch = MethodChannel('aybk/install');
   String _text = 'İndiriliyor… %0';
   bool _fail = false;
   bool _done = false;
-  StreamSubscription<OtaEvent>? _sub;
+  bool _closed = false;
 
   @override
   void initState() {
     super.initState();
+    _run();
+  }
+
+  void _set(String t, {bool fail = false, bool done = false}) {
+    if (!mounted || _closed) return;
+    setState(() {
+      _text = t;
+      _fail = fail;
+      _done = done;
+    });
+  }
+
+  Future<void> _run() async {
     try {
-      _sub = OtaUpdate()
-          .execute(widget.url, destinationFilename: 'aybk-guncelleme.apk')
-          .listen((e) {
-        if (!mounted) return;
-        final s = e.status.toString();
-        setState(() {
-          if (s.contains('DOWNLOADING')) {
-            _text = 'İndiriliyor… %${e.value ?? 0}';
-          } else if (s.contains('INSTALLING')) {
-            _text = 'Kurulum penceresi açılıyor. Çıkan soruda "Kur"u seç.';
-            _done = true;
-          } else if (s.contains('PERMISSION_NOT_GRANTED')) {
-            _text =
-                'Kurulum izni verilmedi. Ayarlar > Güvenlik ve kısıtlamalar > Bilinmeyen kaynaklar bölümünden AYBK için izin verip tekrar dene.';
-            _fail = true;
-          } else if (s.contains('ERROR')) {
-            _text = 'Güncelleme indirilemedi. Biraz sonra tekrar dene.';
-            _fail = true;
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/aybk-guncelleme.apk');
+      if (await file.exists()) await file.delete();
+      final client = http.Client();
+      try {
+        final res = await client.send(http.Request('GET', Uri.parse(widget.url)));
+        if (res.statusCode != 200) throw 'http ${res.statusCode}';
+        final total = res.contentLength ?? 0;
+        var got = 0;
+        var lastPct = -1;
+        final sink = file.openWrite();
+        await for (final chunk in res.stream) {
+          sink.add(chunk);
+          got += chunk.length;
+          if (total > 0) {
+            final pct = got * 100 ~/ total;
+            if (pct != lastPct) {
+              lastPct = pct;
+              _set('İndiriliyor… %$pct');
+            }
           }
-        });
-      }, onError: (_) {
-        if (mounted) {
-          setState(() {
-            _text = 'Güncelleme indirilemedi. Biraz sonra tekrar dene.';
-            _fail = true;
-          });
         }
-      });
+        await sink.close();
+      } finally {
+        client.close();
+      }
+      _set('Kurulum hazırlanıyor…');
+      final r = await _ch.invokeMethod<String>('install', file.path);
+      if (r == 'permission') {
+        _set(
+            'Önce izin vermen gerek. Açılan ekranda AYBK için "Bu kaynaktan izin ver"i aç, geri dön ve güncelle butonuna tekrar bas.',
+            fail: true);
+      } else {
+        _set('Kurulum penceresi açıldı. Çıkan soruda "Yükle"yi seç.',
+            done: true);
+      }
     } catch (_) {
-      _text = 'Güncelleme başlatılamadı.';
-      _fail = true;
+      _set('Güncelleme indirilemedi. Biraz sonra tekrar dene.', fail: true);
     }
   }
 
   @override
   void dispose() {
-    _sub?.cancel();
+    _closed = true;
     super.dispose();
   }
 

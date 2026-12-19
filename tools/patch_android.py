@@ -67,4 +67,79 @@ dependencies {
 }
 """
     g.write_text(gs, encoding="utf-8")
+
+# --- Kendi güncelleme kurucumuz (ota_update yerine) ---
+m = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+ms = m.read_text(encoding="utf-8")
+if "aybk_files" not in ms:
+    prov = (
+        '        <provider android:name="androidx.core.content.FileProvider"\n'
+        '            android:authorities="${applicationId}.aybk_files"\n'
+        '            android:exported="false" android:grantUriPermissions="true">\n'
+        '            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"\n'
+        '                android:resource="@xml/aybk_paths"/>\n'
+        '        </provider>\n'
+    )
+    ms = ms.replace("</application>", prov + "    </application>", 1)
+    m.write_text(ms, encoding="utf-8")
+xd = pathlib.Path("android/app/src/main/res/xml")
+xd.mkdir(parents=True, exist_ok=True)
+(xd / "aybk_paths.xml").write_text(
+    '<?xml version="1.0" encoding="utf-8"?>\n<paths>\n'
+    '    <cache-path name="cache" path="."/>\n'
+    '    <files-path name="files" path="."/>\n'
+    '    <external-cache-path name="ecache" path="."/>\n</paths>\n',
+    encoding="utf-8",
+)
+kt = list(pathlib.Path("android/app/src/main").rglob("MainActivity.kt"))
+if not kt:
+    print("HATA: MainActivity.kt bulunamadi")
+    sys.exit(1)
+pkg = re.search(r"^package\s+([\w.]+)", kt[0].read_text(encoding="utf-8"), re.M).group(1)
+kt[0].write_text(f"""package {pkg}
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+
+class MainActivity : FlutterActivity() {{
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aybk/install")
+            .setMethodCallHandler {{ call, result ->
+                if (call.method != "install") {{
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }}
+                try {{
+                    if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {{
+                        val i = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + packageName)
+                        )
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        result.success("permission")
+                        return@setMethodCallHandler
+                    }}
+                    val f = File(call.arguments as String)
+                    val uri = FileProvider.getUriForFile(this, packageName + ".aybk_files", f)
+                    val i = Intent(Intent.ACTION_VIEW)
+                    i.setDataAndType(uri, "application/vnd.android.package-archive")
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(i)
+                    result.success("ok")
+                }} catch (e: Exception) {{
+                    result.error("install", e.toString(), null)
+                }}
+            }}
+    }}
+}}
+""", encoding="utf-8")
 print("Android manifest hazır")
