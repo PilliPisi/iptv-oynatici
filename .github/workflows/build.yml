@@ -2,7 +2,7 @@ name: Derle
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-test]
   workflow_dispatch:
 
 jobs:
