@@ -107,7 +107,7 @@ if not kt:
     print("HATA: MainActivity.kt bulunamadi")
     sys.exit(1)
 pkg = re.search(r"^package\s+([\w.]+)", kt[0].read_text(encoding="utf-8"), re.M).group(1)
-here = pathlib.Path(__file__).parent / "android"
+here = pathlib.Path(__file__).parent / "kotlin"
 for name in ("MainActivity", "PlayerActivity"):
     src = (here / (name + ".kt.tpl")).read_text(encoding="utf-8").replace("__PKG__", pkg)
     (kt[0].parent / (name + ".kt")).write_text(src, encoding="utf-8")
