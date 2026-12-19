@@ -964,6 +964,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         size: 28, tooltip: '10 sn ileri'),
                   _circle(Icons.skip_next, () => _open(_index + 1),
                       size: 30, tooltip: 'Sonraki'),
+                  if (!_mobile)
                   _circle(
                     _volume <= 0
                         ? Icons.volume_off
@@ -974,6 +975,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     tooltip: 'Sesi kapat/aç',
                     size: 26,
                   ),
+                  if (!_mobile)
                   SizedBox(
                     width: 110,
                     child: SliderTheme(

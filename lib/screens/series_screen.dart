@@ -4,6 +4,7 @@ import '../catalog.dart';
 import '../media_widgets.dart';
 import '../play_item.dart';
 import '../store.dart';
+import '../tv_player.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import '../xtream.dart';
@@ -32,15 +33,12 @@ class _SeriesScreenState extends State<SeriesScreen> {
   String get _favKey => 'series:${widget.series.id}';
 
   Future<void> _play(List<Episode> list, int i) async {
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => PlayerScreen(
+    await startPlayback(context,
         client: widget.catalog.client,
         store: widget.store,
         count: list.length,
         itemAt: (k) => PlayItem.episode(widget.catalog.client, list[k]),
-        index: i,
-      ),
-    ));
+        index: i);
     if (mounted) setState(() {});
   }
 

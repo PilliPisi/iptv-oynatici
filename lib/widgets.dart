@@ -237,3 +237,50 @@ class GlassButton extends StatelessWidget {
     return tooltip == null ? w : Tooltip(message: tooltip!, child: w);
   }
 }
+
+/// Kumandayla da rahat kullanılan seçim penceresi (sıralama, kategori vb.).
+Future<T?> pickOne<T>(BuildContext context, String title,
+    List<MapEntry<T, String>> options, T current) {
+  return showDialog<T>(
+    context: context,
+    builder: (c) => Dialog(
+      backgroundColor: const Color(0xFF0A1530),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 520),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Text(title,
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w700)),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final o in options)
+                    ListTile(
+                      autofocus: o.key == current,
+                      selected: o.key == current,
+                      selectedColor: kLight,
+                      focusColor: kAccent.withOpacity(0.55),
+                      title: Text(o.value, maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      trailing:
+                          o.key == current ? const Icon(Icons.check) : null,
+                      onTap: () => Navigator.pop(c, o.key),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    ),
+  );
+}

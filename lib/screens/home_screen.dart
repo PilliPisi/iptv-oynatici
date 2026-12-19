@@ -4,6 +4,7 @@ import '../catalog.dart';
 import '../filtering.dart';
 import '../meta.dart';
 import '../perf.dart';
+import '../tv_player.dart';
 import '../media_widgets.dart';
 import '../play_item.dart';
 import '../star_loader.dart';
@@ -160,15 +161,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openPlayer(
       int count, PlayItem Function(int) itemAt, int index) async {
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => PlayerScreen(
+    await startPlayback(context,
         client: _client,
         store: _store,
         count: count,
         itemAt: itemAt,
-        index: index,
-      ),
-    ));
+        index: index);
     if (mounted) setState(() {});
   }
 
@@ -219,7 +217,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, c) {
-      final wide = c.maxWidth >= 900;
+      final wide = c.maxWidth >= 900 && !kTv;
       return Scaffold(
         key: _scaffoldKey,
         drawer: wide ? null : Drawer(width: 300, child: SafeArea(child: _sidebar())),
@@ -495,6 +493,55 @@ class _HomeScreenState extends State<HomeScreen> {
     final canFilter = _tab == HomeTab.movies || _tab == HomeTab.series;
     final f = _filters[_tab];
     final sort = _sorts[_tab] ?? SortMode.none;
+    final tools = <Widget>[
+      if (canFilter) ...[
+        GlassButton(
+          icon: Icons.filter_list,
+          label: f!.filterCount > 0 ? 'Filtre (${f.filterCount})' : 'Filtre',
+          selected: f.active,
+          onTap: () => _openFilter(_tab),
+        ),
+        const SizedBox(width: 8),
+        GlassButton(
+          icon: Icons.sort,
+          label: sort == SortMode.none ? 'Sırala' : sortLabels[sort]!,
+          selected: sort != SortMode.none,
+          onTap: () async {
+            final v = await pickOne<SortMode>(context, 'Sırala',
+                [for (final e in sortLabels.entries) MapEntry(e.key, e.value)], sort);
+            if (v == null || !mounted) return;
+            setState(() {
+              _sorts[_tab] = v;
+              _shown[_tab] = 10;
+            });
+          },
+        ),
+        const SizedBox(width: 8),
+      ],
+      if (hasCats)
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 240),
+          child: GlassButton(
+            icon: Icons.category_outlined,
+            label: catName,
+            onTap: () async {
+              final v = await pickOne<String>(
+                  context,
+                  'Kategori seç',
+                  [
+                    const MapEntry('all', 'Tümü'),
+                    for (final c in cats) MapEntry(c.id, c.name),
+                  ],
+                  selectedCat);
+              if (v == null || !mounted) return;
+              setState(() {
+                _cat[_tab] = v;
+                _shown[_tab] = 10;
+              });
+            },
+          ),
+        ),
+    ];
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -520,74 +567,20 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
-              if (canFilter) ...[
-                GlassButton(
-                  icon: Icons.filter_list,
-                  label: f!.filterCount > 0
-                      ? 'Filtre (${f.filterCount})'
-                      : 'Filtre',
-                  selected: f.active,
-                  onTap: () => _openFilter(_tab),
-                ),
-                const SizedBox(width: 8),
-                PopupMenuButton<SortMode>(
-                  tooltip: 'Sırala',
-                  onSelected: (v) => setState(() {
-                    _sorts[_tab] = v;
-                    _shown[_tab] = 10;
-                  }),
-                  itemBuilder: (_) => [
-                    for (final e in sortLabels.entries)
-                      CheckedPopupMenuItem<SortMode>(
-                        value: e.key,
-                        checked: e.key == sort,
-                        child: Text(e.value),
-                      ),
-                  ],
-                  child: IgnorePointer(
-                    child: GlassButton(
-                      icon: Icons.sort,
-                      label: sort == SortMode.none
-                          ? 'Sırala'
-                          : sortLabels[sort]!,
-                      selected: sort != SortMode.none,
-                      onTap: () {},
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              if (hasCats)
-                Padding(
-                  padding: const EdgeInsets.only(right: 16),
-                  child: PopupMenuButton<String>(
-                    tooltip: 'Kategori seç',
-                    onSelected: (v) => setState(() {
-                      _cat[_tab] = v;
-                      _shown[_tab] = 10;
-                    }),
-                    itemBuilder: (_) => [
-                      const PopupMenuItem<String>(
-                          value: 'all', child: Text('Tümü')),
-                      for (final c in cats)
-                        PopupMenuItem<String>(
-                            value: c.id, child: Text(c.name)),
-                    ],
-                    child: IgnorePointer(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 240),
-                        child: GlassButton(
-                          icon: Icons.category_outlined,
-                          label: catName,
-                          onTap: () {},
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              if (!kTv) ...tools,
+              if (!kTv) const SizedBox(width: 8),
             ],
           ),
         ),
+        if (kTv && tools.isNotEmpty)
+          SizedBox(
+            height: 46,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              children: tools,
+            ),
+          ),
         if (_tab == HomeTab.live) _liveSubRow(),
       ],
     );
@@ -945,16 +938,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     Widget card(Entry<Movie> e) =>
         _movieCard(e.item, badge: _badge(e.rating, e.imdb));
-    if (f.active || sorted) {
-      return _pagedResults<Movie>(HomeTab.movies, base, 'film', card);
-    }
     if (base.isEmpty) return _empty('Sonuç bulunamadı');
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      gridDelegate: _posterGrid,
-      itemCount: base.length,
-      itemBuilder: (_, i) => card(base[i]),
-    );
+    return _pagedResults<Movie>(HomeTab.movies, base, 'film', card);
   }
 
   Widget _movieCard(Movie m, {String? badge}) {
@@ -991,16 +976,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     Widget card(Entry<Series> e) =>
         _seriesCard(e.item, badge: _badge(e.rating, e.imdb));
-    if (f.active || sorted) {
-      return _pagedResults<Series>(HomeTab.series, base, 'dizi', card);
-    }
     if (base.isEmpty) return _empty('Sonuç bulunamadı');
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      gridDelegate: _posterGrid,
-      itemCount: base.length,
-      itemBuilder: (_, i) => card(base[i]),
-    );
+    return _pagedResults<Series>(HomeTab.series, base, 'dizi', card);
   }
 
   Widget _seriesCard(Series s, {String? badge}) {

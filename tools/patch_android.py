@@ -107,50 +107,34 @@ if not kt:
     print("HATA: MainActivity.kt bulunamadi")
     sys.exit(1)
 pkg = re.search(r"^package\s+([\w.]+)", kt[0].read_text(encoding="utf-8"), re.M).group(1)
-kt[0].write_text(f"""package {pkg}
+here = pathlib.Path(__file__).parent / "android"
+for name in ("MainActivity", "PlayerActivity"):
+    src = (here / (name + ".kt.tpl")).read_text(encoding="utf-8").replace("__PKG__", pkg)
+    (kt[0].parent / (name + ".kt")).write_text(src, encoding="utf-8")
 
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.core.content.FileProvider
-import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.MethodChannel
-import java.io.File
+# TV oynatıcı etkinliği
+ms = m.read_text(encoding="utf-8")
+if "PlayerActivity" not in ms:
+    act = (
+        '        <activity android:name="' + pkg + '.PlayerActivity"\n'
+        '            android:exported="false"\n'
+        '            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"\n'
+        '            android:screenOrientation="landscape"\n'
+        '            android:configChanges="orientation|keyboard|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode"/>\n'
+    )
+    ms = ms.replace("</application>", act + "    </application>", 1)
+    m.write_text(ms, encoding="utf-8")
 
-class MainActivity : FlutterActivity() {{
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
-        super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aybk/install")
-            .setMethodCallHandler {{ call, result ->
-                if (call.method != "install") {{
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }}
-                try {{
-                    if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {{
-                        val i = Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:" + packageName)
-                        )
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(i)
-                        result.success("permission")
-                        return@setMethodCallHandler
-                    }}
-                    val f = File(call.arguments as String)
-                    val uri = FileProvider.getUriForFile(this, packageName + ".aybk_files", f)
-                    val i = Intent(Intent.ACTION_VIEW)
-                    i.setDataAndType(uri, "application/vnd.android.package-archive")
-                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(i)
-                    result.success("ok")
-                }} catch (e: Exception) {{
-                    result.error("install", e.toString(), null)
-                }}
-            }}
-    }}
-}}
-""", encoding="utf-8")
+# Android'in kendi oynatıcı bileşeni (Media3)
+gs = g.read_text(encoding="utf-8")
+if "media3-exoplayer" not in gs:
+    gs = gs.replace(
+        'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")',
+        'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n'
+        '    implementation("androidx.media3:media3-exoplayer:1.4.1")\n'
+        '    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")\n'
+        '    implementation("androidx.media3:media3-ui:1.4.1")',
+        1,
+    )
+    g.write_text(gs, encoding="utf-8")
 print("Android manifest hazır")

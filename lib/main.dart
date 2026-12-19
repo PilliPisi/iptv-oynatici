@@ -16,6 +16,10 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   if (Platform.isAndroid) {
     kLite = true;
+    try {
+      kTv = await const MethodChannel('aybk/device').invokeMethod<bool>('isTv') ??
+          false;
+    } catch (_) {}
     // Sınırlı belleği olan TV kutuları için resim önbelleği küçük tutulur.
     PaintingBinding.instance.imageCache
       ..maximumSize = 150
@@ -40,10 +44,9 @@ class _AppState extends State<App> {
   /// TV'de (geniş Android ekran) arayüz 1280 birimlik sanal genişliğe göre
   /// çizilir; böylece butonlar ve yazılar küçülür, üst üste binmez.
   Widget _tvScale(BuildContext context, Widget child) {
-    if (!Platform.isAndroid) return child;
+    if (!kTv) return child;
     final mq = MediaQuery.of(context);
     final w = mq.size.width;
-    if (w < 900) return child;
     const vw = 1280.0;
     final vh = mq.size.height * vw / w;
     return FittedBox(
