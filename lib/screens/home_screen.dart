@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../catalog.dart';
 import '../filtering.dart';
 import '../meta.dart';
+import '../perf.dart';
 import '../media_widgets.dart';
 import '../play_item.dart';
 import '../star_loader.dart';
@@ -120,7 +121,14 @@ class _HomeScreenState extends State<HomeScreen> {
         !_catalog.refreshing &&
         (_catalog.movies.isNotEmpty || _catalog.series.isNotEmpty)) {
       _scanStarted = true;
-      _meta.scan(_catalog);
+      // TV'de tarama, açılış ve gezinme akıcı olsun diye 90 sn sonra başlar.
+      if (kLite) {
+        Future.delayed(const Duration(seconds: 90), () {
+          if (mounted) _meta.scan(_catalog);
+        });
+      } else {
+        _meta.scan(_catalog);
+      }
     }
   }
 
@@ -131,7 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // Tarama sürerken arayüzü en fazla 8 saniyede bir yenile (donmasın).
     final now = DateTime.now();
     if (_meta.scanning &&
-        now.difference(_lastMetaUi) < const Duration(seconds: 8)) {
+        now.difference(_lastMetaUi) < Duration(seconds: kLite ? 60 : 8)) {
       return;
     }
     _lastMetaUi = now;

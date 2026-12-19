@@ -237,11 +237,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _showControls() {
     setState(() => _controls = true);
     _scheduleHide();
+    if (!_item.isLive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _controls) _seekFocus.requestFocus();
+      });
+    }
   }
 
   void _scheduleHide() {
     _hideControlsTimer?.cancel();
-    _hideControlsTimer = Timer(const Duration(seconds: 8), _hideControls);
+    _hideControlsTimer = Timer(const Duration(seconds: 8), () {
+      // Duraklatılmışken menü açık kalır.
+      if (mounted && !_player.state.playing) {
+        _scheduleHide();
+      } else {
+        _hideControls();
+      }
+    });
   }
 
   void _hideControls() {
@@ -489,7 +501,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   String _seekHint = '';
   Timer? _seekHintTimer;
-  int _repeat = 0;
 
   void _hint(String t) {
     _seekHintTimer?.cancel();
@@ -499,43 +510,91 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
-  String _fmtDur(Duration d) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60);
-    final s = d.inSeconds.remainder(60);
-    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
-  }
+  // ---- Sarma (YouTube/Netflix gibi) ----
+  final ValueNotifier<Duration?> _scrub = ValueNotifier(null);
+  final FocusNode _seekFocus = FocusNode(debugLabel: 'seek');
+  Duration _seekTarget = Duration.zero;
+  DateTime _lastSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastApply = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _holdStart = DateTime.now();
+  DateTime _lastRep = DateTime.now();
+  Timer? _commitTimer;
 
-  /// Tuş basılı tutulursa sarma adımı büyür (10 sn → 30 sn → 60 sn).
-  void _seekKey(bool forward) {
-    final step = _repeat < 3 ? 10 : (_repeat < 10 ? 30 : 60);
+  /// [secs] kadar ileri/geri gider. Arka arkaya basışlar toplanır (3 basış = 30 sn).
+  void _moveSeek(bool forward, double secs) {
+    final now = DateTime.now();
+    final base =
+        now.difference(_lastSeekAt) < const Duration(milliseconds: 1500)
+            ? _seekTarget
+            : _player.state.position;
     final dur = _player.state.duration;
-    var t = _player.state.position +
-        Duration(seconds: forward ? step : -step);
+    var t = base +
+        Duration(milliseconds: ((forward ? secs : -secs) * 1000).round());
     if (t < Duration.zero) t = Duration.zero;
     if (dur > Duration.zero && t > dur) t = dur;
-    _player.seek(t);
-    _hint('${forward ? '▶▶' : '◀◀'} ${_fmtDur(t)}');
+    _seekTarget = t;
+    _lastSeekAt = now;
+    _scrub.value = t;
+    if (now.difference(_lastApply) > const Duration(milliseconds: 250)) {
+      _lastApply = now;
+      _player.seek(t);
+    }
+    _commitTimer?.cancel();
+    _commitTimer = Timer(const Duration(milliseconds: 350), () {
+      _player.seek(_seekTarget);
+      Timer(const Duration(milliseconds: 700), () {
+        if (DateTime.now().difference(_lastSeekAt) >
+            const Duration(milliseconds: 600)) {
+          _scrub.value = null;
+        }
+      });
+    });
+  }
+
+  /// Sarma çubuğundayken sol/sağ: bir basış 10 sn; basılı tutunca hız artar
+  /// (ilk 5 sn saniyede 10 sn, sonraki 5 sn saniyede 20 sn, ... en çok 60).
+  KeyEventResult _seekKeys(FocusNode n, KeyEvent e) {
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.arrowLeft ||
+        k == LogicalKeyboardKey.arrowRight) {
+      final fwd = k == LogicalKeyboardKey.arrowRight;
+      _scheduleHide();
+      if (e is KeyDownEvent) {
+        _holdStart = DateTime.now();
+        _lastRep = _holdStart;
+        _moveSeek(fwd, 10);
+      } else if (e is KeyRepeatEvent) {
+        final now = DateTime.now();
+        final dt = now.difference(_lastRep).inMilliseconds / 1000.0;
+        _lastRep = now;
+        final tier = (now.difference(_holdStart).inSeconds ~/ 5) + 1;
+        _moveSeek(fwd, 10.0 * (tier > 6 ? 6 : tier) * dt);
+      }
+      return KeyEventResult.handled;
+    }
+    if (e is KeyDownEvent &&
+        (k == LogicalKeyboardKey.select ||
+            k == LogicalKeyboardKey.enter ||
+            k == LogicalKeyboardKey.numpadEnter ||
+            k == LogicalKeyboardKey.gameButtonA)) {
+      _player.playOrPause();
+      _scheduleHide();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     final k = e.logicalKey;
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
     final isDown = e is KeyDownEvent;
-    final isRep = e is KeyRepeatEvent;
-    if (e is KeyUpEvent) {
-      _repeat = 0;
-      return KeyEventResult.ignored;
-    }
-    // Geri tuşu: önce menü kapanır, sonra oynatıcıdan çıkılır.
-    if (k == LogicalKeyboardKey.escape ||
-        k == LogicalKeyboardKey.goBack ||
-        k == LogicalKeyboardKey.browserBack) {
-      if (!isDown) return KeyEventResult.handled;
-      if (_fullscreen) {
+    if (isDown && k == LogicalKeyboardKey.escape) {
+      if (_controls) {
+        _hideControls();
+      } else if (_fullscreen) {
         _toggleFullscreen();
       } else {
-        Navigator.of(context).maybePop();
+        Navigator.of(context).pop();
       }
       return KeyEventResult.handled;
     }
@@ -548,7 +607,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _toggleMute();
       return KeyEventResult.handled;
     }
-    // Oynat/duraklat ve kanal/bölüm tuşları her zaman çalışır.
+    // Kumandadaki oynat/duraklat, kanal ve sar tuşları her zaman çalışır.
     if (isDown &&
         (k == LogicalKeyboardKey.space ||
             k == LogicalKeyboardKey.mediaPlayPause ||
@@ -574,39 +633,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (k == LogicalKeyboardKey.mediaFastForward ||
         k == LogicalKeyboardKey.mediaRewind) {
       if (!_item.isLive) {
-        if (isRep) _repeat++;
-        _seekKey(k == LogicalKeyboardKey.mediaFastForward);
+        _moveSeek(k == LogicalKeyboardKey.mediaFastForward, isDown ? 10 : 0.5);
       }
       return KeyEventResult.handled;
     }
     if (_controls) {
-      // Menü açıkken ok tuşları düğmeler arasında gezinmek içindir.
+      // Menü açıkken tuşlar düğmeler arasında gezinir.
       _scheduleHide();
       return KeyEventResult.ignored;
     }
-    // Menü kapalıyken:
-    //  yukarı / aşağı → menüyü açar, tamam → duraklat/oynat, sol/sağ → sar.
+    // Menü kapalıyken: yön tuşu ya da Tamam yalnızca menüyü açar.
     if (isDown &&
-        (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown)) {
-      _showControls();
-      return KeyEventResult.handled;
-    }
-    if (k == LogicalKeyboardKey.arrowLeft ||
-        k == LogicalKeyboardKey.arrowRight) {
-      if (!_item.isLive) {
-        if (isRep) _repeat++;
-        _seekKey(k == LogicalKeyboardKey.arrowRight);
-      }
-      return KeyEventResult.handled;
-    }
-    if (isDown &&
-        (k == LogicalKeyboardKey.select ||
+        (k == LogicalKeyboardKey.arrowUp ||
+            k == LogicalKeyboardKey.arrowDown ||
+            k == LogicalKeyboardKey.arrowLeft ||
+            k == LogicalKeyboardKey.arrowRight ||
+            k == LogicalKeyboardKey.select ||
             k == LogicalKeyboardKey.enter ||
             k == LogicalKeyboardKey.numpadEnter ||
             k == LogicalKeyboardKey.gameButtonA)) {
-      final was = _player.state.playing;
-      _player.playOrPause();
-      _hint(was ? '❚❚ Duraklatıldı' : '▶ Oynatılıyor');
+      _showControls();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -617,6 +663,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     kPlayerOpen = false;
     _saveProgress();
     _seekHintTimer?.cancel();
+    _commitTimer?.cancel();
+    _seekFocus.dispose();
+    _scrub.dispose();
     _hideControlsTimer?.cancel();
     _hideTitleTimer?.cancel();
     _saveTimer?.cancel();
@@ -637,7 +686,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: !_controls,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _hideControls();
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: Focus(
         focusNode: _root,
@@ -712,6 +766,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -821,7 +876,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               child: Row(
                 children: [
-                  _circle(Icons.arrow_back, () => Navigator.of(context).maybePop(),
+                  _circle(Icons.arrow_back, () => Navigator.of(context).pop(),
                       tooltip: 'Geri', size: 26),
                   const SizedBox(width: 6),
                   Expanded(
@@ -862,7 +917,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
             if (vod)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: _SeekBar(player: _player, onInteract: _scheduleHide),
+                child: Focus(
+                  focusNode: _seekFocus,
+                  autofocus: true,
+                  onKeyEvent: _seekKeys,
+                  child: Builder(builder: (ctx) {
+                    final f = Focus.of(ctx).hasFocus;
+                    return Container(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: f ? kLight : Colors.transparent, width: 3),
+                      ),
+                      child: ExcludeFocus(
+                        child: _SeekBar(
+                            player: _player,
+                            scrub: _scrub,
+                            onInteract: _scheduleHide),
+                      ),
+                    );
+                  }),
+                ),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
@@ -875,7 +951,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       (snap.data ?? false) ? Icons.pause : Icons.play_arrow,
                       _player.playOrPause,
                       size: 34,
-                      autofocus: true,
+                      autofocus: !vod,
                       tooltip: 'Oynat / Duraklat',
                     ),
                   ),
@@ -1033,7 +1109,9 @@ class _TimeTextState extends State<_TimeText> {
 class _SeekBar extends StatefulWidget {
   final Player player;
   final VoidCallback onInteract;
-  const _SeekBar({required this.player, required this.onInteract});
+  final ValueListenable<Duration?> scrub;
+  const _SeekBar(
+      {required this.player, required this.onInteract, required this.scrub});
 
   @override
   State<_SeekBar> createState() => _SeekBarState();
@@ -1056,6 +1134,7 @@ class _SeekBarState extends State<_SeekBar> {
     _subs.add(widget.player.stream.duration.listen((d) {
       if (mounted) setState(() => _dur = d);
     }));
+    widget.scrub.addListener(_onScrub);
     _subs.add(widget.player.stream.buffer.listen((b) {
       if (mounted) setState(() => _buf = b);
     }));
@@ -1063,6 +1142,7 @@ class _SeekBarState extends State<_SeekBar> {
 
   @override
   void dispose() {
+    widget.scrub.removeListener(_onScrub);
     for (final s in _subs) {
       s.cancel();
     }
@@ -1071,11 +1151,19 @@ class _SeekBarState extends State<_SeekBar> {
 
   Duration _buf = Duration.zero;
 
+  void _onScrub() {
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final max = _dur.inMilliseconds > 0 ? _dur.inMilliseconds.toDouble() : 1.0;
-    final value =
-        (_drag ?? _pos.inMilliseconds.toDouble()).clamp(0.0, max).toDouble();
+    final sv = widget.scrub.value;
+    final value = (_drag ??
+            (sv?.inMilliseconds.toDouble()) ??
+            _pos.inMilliseconds.toDouble())
+        .clamp(0.0, max)
+        .toDouble();
     final buf = _buf.inMilliseconds.toDouble().clamp(0.0, max).toDouble();
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(

@@ -89,7 +89,7 @@ class GlassBox extends StatelessWidget {
           width: 1,
         ),
         boxShadow: selected
-            ? [BoxShadow(color: kAccent.withOpacity(0.45), blurRadius: 16)]
+            ? (kLite ? null : [BoxShadow(color: kAccent.withOpacity(0.45), blurRadius: 16)])
             : null,
       ),
       foregroundDecoration: BoxDecoration(

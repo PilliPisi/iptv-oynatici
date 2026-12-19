@@ -68,6 +68,17 @@ dependencies {
 """
     g.write_text(gs, encoding="utf-8")
 
+# Zayıf TV işlemcilerinde Impeller yerine eski (Skia) çizim motoru daha akıcıdır.
+m0 = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+m0s = m0.read_text(encoding="utf-8")
+if "EnableImpeller" not in m0s:
+    m0s = m0s.replace(
+        "</application>",
+        '        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="false"/>\n    </application>',
+        1,
+    )
+    m0.write_text(m0s, encoding="utf-8")
+
 # --- Kendi güncelleme kurucumuz (ota_update yerine) ---
 m = pathlib.Path("android/app/src/main/AndroidManifest.xml")
 ms = m.read_text(encoding="utf-8")

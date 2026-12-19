@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'perf.dart';
 import 'theme.dart';
 
 /// TV kumandası için: metin kutusundayken yukarı/aşağı tuşları bir önceki/sonraki
@@ -115,17 +116,17 @@ class _PressableState extends State<Pressable> {
         splashColor: kLight.withOpacity(0.15),
         onFocusChange: (v) => setState(() => _focused = v),
         child: AnimatedScale(
-          scale: _focused ? 1.05 : (_hover ? 1.02 : 1.0),
-          duration: const Duration(milliseconds: 140),
+          scale: kLite ? 1.0 : (_focused ? 1.05 : (_hover ? 1.02 : 1.0)),
+          duration: kLite ? Duration.zero : const Duration(milliseconds: 140),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
+            duration: kLite ? Duration.zero : const Duration(milliseconds: 140),
             decoration: BoxDecoration(
               borderRadius: widget.radius,
               border: Border.all(
                 color: lit ? kLight : Colors.transparent,
-                width: 2,
+                width: kLite ? 3 : 2,
               ),
-              boxShadow: lit
+              boxShadow: (lit && !kLite)
                   ? [
                       BoxShadow(
                           color: kAccent.withOpacity(0.55),
