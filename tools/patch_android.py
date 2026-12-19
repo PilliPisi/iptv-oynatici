@@ -57,4 +57,14 @@ if "KEYSTORE_PATH" not in gs:
         'signingConfig = if (System.getenv("KEYSTORE_PATH").isNullOrEmpty()) signingConfigs.getByName("debug") else signingConfigs.getByName("aybk")',
     )
     g.write_text(gs, encoding="utf-8")
+# ota_update eklentisi "core library desugaring" ister.
+gs = g.read_text(encoding="utf-8")
+if "isCoreLibraryDesugaringEnabled" not in gs:
+    gs = gs.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+    gs += """
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+}
+"""
+    g.write_text(gs, encoding="utf-8")
 print("Android manifest hazır")
