@@ -1,6 +1,41 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'theme.dart';
+
+/// TV kumandası için: metin kutusundayken yukarı/aşağı tuşları bir önceki/sonraki
+/// öğeye geçirir, ortadaki (Tamam) tuşu ekran klavyesini açar.
+class TvField extends StatelessWidget {
+  final Widget child;
+  const TvField({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (node, e) {
+        if (e is! KeyDownEvent) return KeyEventResult.ignored;
+        final k = e.logicalKey;
+        final f = FocusManager.instance.primaryFocus;
+        if (k == LogicalKeyboardKey.arrowDown) {
+          f?.focusInDirection(TraversalDirection.down);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowUp) {
+          f?.focusInDirection(TraversalDirection.up);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.select) {
+          SystemChannels.textInput.invokeMethod('TextInput.show');
+          return KeyEventResult.ignored;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: child,
+    );
+  }
+}
 
 /// Sol üstteki AYBK yazısı: cam (liquid glass) görünümlü.
 class AybkMark extends StatelessWidget {
@@ -115,6 +150,7 @@ class GlassButton extends StatelessWidget {
   final bool selected;
   final double height;
   final String? tooltip;
+  final bool autofocus;
 
   const GlassButton({
     super.key,
@@ -124,11 +160,13 @@ class GlassButton extends StatelessWidget {
     this.selected = false,
     this.height = 38,
     this.tooltip,
+    this.autofocus = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final w = Pressable(
+      autofocus: autofocus,
       onTap: onTap,
       radius: BorderRadius.circular(height / 2),
       builder: (_, __) => GlassBox(

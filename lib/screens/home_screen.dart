@@ -299,7 +299,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 560),
-                child: TextField(
+                child: TvField(child: TextField(
                   controller: _searchCtl,
                   enabled: canSearch,
                   onChanged: (v) => setState(() {
@@ -311,7 +311,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     prefixIcon: const Icon(Icons.search),
                     isDense: true,
                   ),
-                ),
+                )),
               ),
             ),
           ),
@@ -492,6 +492,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     for (final t in HomeTab.values) ...[
                       GlassButton(
+                        autofocus: t == HomeTab.home,
                         label: _labels[t]!,
                         selected: t == _tab,
                         onTap: () => _selectTab(t),

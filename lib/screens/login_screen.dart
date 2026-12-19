@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../store.dart';
+import '../widgets.dart';
 import '../xtream.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -71,31 +72,29 @@ class _LoginScreenState extends State<LoginScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('IPTV Oynatıcı',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
+                const Center(child: AybkMark()),
                 const SizedBox(height: 28),
-                TextField(
+                TvField(child: TextField(
                   controller: _server,
                   autofocus: true,
                   keyboardType: TextInputType.url,
                   textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
                       hintText: 'Sunucu adresi (örn. http://sunucu.com:8080)'),
-                ),
+                )),
                 const SizedBox(height: 12),
-                TextField(
+                TvField(child: TextField(
                   controller: _user,
                   textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(hintText: 'Kullanıcı adı'),
-                ),
+                )),
                 const SizedBox(height: 12),
-                TextField(
+                TvField(child: TextField(
                   controller: _pass,
                   obscureText: true,
                   onSubmitted: (_) => _submit(),
                   decoration: const InputDecoration(hintText: 'Şifre'),
-                ),
+                )),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
                   Text(_error!,
@@ -106,7 +105,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 FilledButton(
                   onPressed: _busy ? null : _submit,
                   style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16)),
+                          padding: const EdgeInsets.symmetric(vertical: 16))
+                      .copyWith(
+                    side: WidgetStateProperty.resolveWith((s) =>
+                        s.contains(WidgetState.focused)
+                            ? const BorderSide(color: Colors.white, width: 3)
+                            : null),
+                  ),
                   child: _busy
                       ? const SizedBox(
                           width: 20,
