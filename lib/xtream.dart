@@ -121,6 +121,7 @@ class Series {
   final String plot;
   final String genre;
   final String cast;
+  final String director;
   final int year;
   final double rating;
   final int tmdbId;
@@ -135,6 +136,7 @@ class Series {
     required this.plot,
     this.genre = '',
     this.cast = '',
+    this.director = '',
     this.year = 0,
     this.rating = 0,
     this.tmdbId = 0,
@@ -228,6 +230,7 @@ List<Series> parseSeries(String body) {
       plot: _s(e['plot']),
       genre: _s(e['genre']),
       cast: _s(e['cast']),
+      director: _s(e['director']),
       year: yearFromDate(
           _s(e['releaseDate'] ?? e['release_date'] ?? e['releasedate'])),
       rating: _d(e['rating']),

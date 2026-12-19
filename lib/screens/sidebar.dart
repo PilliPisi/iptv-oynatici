@@ -61,6 +61,7 @@ class _SidebarState extends State<Sidebar> {
     }
 
     final latest = cat.latestMovies();
+    final weekly = cat.weeklyEpisodes(favSeries);
 
     return Container(
       color: kBg,
@@ -83,7 +84,9 @@ class _SidebarState extends State<Sidebar> {
             onToggle: () => setState(() => _epsOpen = !_epsOpen),
             children: [
               if (favSeries.isEmpty)
-                _hint('Favori dizin yok. Bir dizinin yıldızına dokun.')
+                _hint(weekly.isEmpty
+                    ? 'Favori dizin yok. Bir dizinin yıldızına dokun.'
+                    : 'Favori dizin yok; son eklenen haftalık dizi bölümleri:')
               else
                 FutureBuilder<List<Episode>>(
                   future: _epsFuture,
@@ -100,7 +103,11 @@ class _SidebarState extends State<Sidebar> {
                       );
                     }
                     final eps = snap.data ?? const <Episode>[];
-                    if (eps.isEmpty) return _hint('Bölüm bulunamadı.');
+                    if (eps.isEmpty) {
+                      return weekly.isEmpty
+                          ? _hint('Bölüm bulunamadı.')
+                          : const SizedBox.shrink();
+                    }
                     return Column(
                       children: [
                         for (final e in eps)
@@ -115,6 +122,15 @@ class _SidebarState extends State<Sidebar> {
                       ],
                     );
                   },
+                ),
+              for (final m in weekly)
+                MediaTile(
+                  image: m.poster,
+                  title: m.name,
+                  subtitle: 'Dizi bölümü',
+                  watch: store.watchOf('movie:${m.id}'),
+                  markNew: true,
+                  onTap: () => widget.onMovie(m),
                 ),
             ],
           ),

@@ -10,6 +10,10 @@ class FilterDialog extends StatefulWidget {
   final MediaFilter initial;
   final List<String> genres;
   final List<ActorCount> actors;
+  final List<ActorCount> directors;
+  final List<String> platforms;
+  final List<String> studios;
+  final bool hasSub;
   final String noun; // 'film' ya da 'dizi'
   final String info;
 
@@ -18,6 +22,10 @@ class FilterDialog extends StatefulWidget {
     required this.initial,
     required this.genres,
     required this.actors,
+    required this.directors,
+    required this.platforms,
+    required this.studios,
+    required this.hasSub,
     required this.noun,
     required this.info,
   });
@@ -29,12 +37,40 @@ class FilterDialog extends StatefulWidget {
 class _FilterDialogState extends State<FilterDialog> {
   late MediaFilter _f = widget.initial;
   TextEditingController? _actorCtl;
+  TextEditingController? _dirCtl;
 
   void _addActor(String name) {
     if (_f.actors.length >= 3) return;
     if (_f.actors.map(normalizeText).contains(normalizeText(name))) return;
     setState(() => _f = _f.copyWith(actors: [..._f.actors, name]));
     WidgetsBinding.instance.addPostFrameCallback((_) => _actorCtl?.clear());
+  }
+
+  void _addDirector(String name) {
+    if (_f.directors.length >= 3) return;
+    if (_f.directors.map(normalizeText).contains(normalizeText(name))) return;
+    setState(() => _f = _f.copyWith(directors: [..._f.directors, name]));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _dirCtl?.clear());
+  }
+
+  Widget _chips(List<String> all, Set<String> sel,
+      void Function(Set<String>) set) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final g in all)
+          FilterChip(
+            label: Text(g),
+            selected: sel.contains(g),
+            onSelected: (v) {
+              final n = {...sel};
+              v ? n.add(g) : n.remove(g);
+              setState(() => set(n));
+            },
+          ),
+      ],
+    );
   }
 
   Widget _title(String t) => Padding(
@@ -46,7 +82,7 @@ class _FilterDialogState extends State<FilterDialog> {
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: const Color(0xFF181818),
+      backgroundColor: const Color(0xFF0A1530),
       insetPadding: const EdgeInsets.all(16),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560, maxHeight: 760),
@@ -111,6 +147,27 @@ class _FilterDialogState extends State<FilterDialog> {
                     'Puan aralığı seçilince, puanı bilinmeyen yapımlar listelenmez.',
                     style: TextStyle(color: Colors.white54, fontSize: 12),
                   ),
+                  _title('Yıl: ${_f.yearMin} – ${_f.yearMax}'),
+                  RangeSlider(
+                    values: RangeValues(
+                        _f.yearMin.toDouble(), _f.yearMax.toDouble()),
+                    min: kYearMin.toDouble(),
+                    max: kYearMax.toDouble(),
+                    divisions: kYearMax - kYearMin,
+                    labels: RangeLabels('${_f.yearMin}', '${_f.yearMax}'),
+                    onChanged: (v) => setState(() => _f = _f.copyWith(
+                        yearMin: v.start.round(), yearMax: v.end.round())),
+                  ),
+                  if (widget.platforms.isNotEmpty) ...[
+                    _title('Platform'),
+                    _chips(widget.platforms, _f.platforms,
+                        (n) => _f = _f.copyWith(platforms: n)),
+                  ],
+                  if (widget.studios.isNotEmpty) ...[
+                    _title('Stüdyo / Evren (Marvel, DC…)'),
+                    _chips(widget.studios, _f.studios,
+                        (n) => _f = _f.copyWith(studios: n)),
+                  ],
                   _title('Dil'),
                   Wrap(
                     spacing: 8,
@@ -121,16 +178,19 @@ class _FilterDialogState extends State<FilterDialog> {
                         onSelected: (v) =>
                             setState(() => _f = _f.copyWith(dub: v)),
                       ),
-                      FilterChip(
-                        label: const Text('Türkçe Altyazı'),
-                        selected: _f.sub,
-                        onSelected: (v) =>
-                            setState(() => _f = _f.copyWith(sub: v)),
-                      ),
+                      if (widget.hasSub)
+                        FilterChip(
+                          label: const Text('Türkçe Altyazı'),
+                          selected: _f.sub,
+                          onSelected: (v) =>
+                              setState(() => _f = _f.copyWith(sub: v)),
+                        ),
                     ],
                   ),
-                  const Text(
-                    'Dil, yapımın adından ve kategorisinden anlaşılır.',
+                  Text(
+                    widget.hasSub
+                        ? 'Dil, yapımın adından ve kategorisinden anlaşılır.'
+                        : 'Sunucu altyazı bilgisi vermiyor; Dublaj, "(DUAL)" kategorilerinden ve adı "TR" ile biten yapımlardan anlaşılır.',
                     style: TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                   _title('Oyuncu (en fazla 3)'),
@@ -189,18 +249,48 @@ class _FilterDialogState extends State<FilterDialog> {
                             color: Colors.white54, fontSize: 12),
                       ),
                     ),
-                  _title('Sıralama'),
-                  DropdownButton<SortMode>(
-                    value: _f.sort,
-                    isExpanded: true,
-                    dropdownColor: kSurface,
-                    items: [
-                      for (final e in sortLabels.entries)
-                        DropdownMenuItem(value: e.key, child: Text(e.value)),
-                    ],
-                    onChanged: (v) =>
-                        setState(() => _f = _f.copyWith(sort: v ?? SortMode.none)),
-                  ),
+                  _title('Yönetmen (en fazla 3)'),
+                  if (_f.directors.isNotEmpty)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final a in _f.directors)
+                          InputChip(
+                            label: Text(a),
+                            onDeleted: () => setState(() => _f = _f.copyWith(
+                                directors:
+                                    _f.directors.where((x) => x != a).toList())),
+                          ),
+                      ],
+                    ),
+                  if (_f.directors.length < 3)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Autocomplete<ActorCount>(
+                        displayStringForOption: (o) => o.name,
+                        optionsBuilder: (v) {
+                          final q = normalizeText(v.text.trim());
+                          if (q.length < 2) return const Iterable<ActorCount>.empty();
+                          return widget.directors
+                              .where((a) => a.norm.contains(q))
+                              .take(8);
+                        },
+                        onSelected: (o) => _addDirector(o.name),
+                        fieldViewBuilder: (ctx, ctl, focus, onSubmit) {
+                          _dirCtl = ctl;
+                          return TextField(
+                            controller: ctl,
+                            focusNode: focus,
+                            decoration: const InputDecoration(
+                              hintText: 'Yönetmen adı yaz (en az 2 harf)',
+                              prefixIcon: Icon(Icons.movie_creation_outlined),
+                              isDense: true,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                   const SizedBox(height: 16),
                   Text(widget.info,
                       style:
@@ -213,7 +303,7 @@ class _FilterDialogState extends State<FilterDialog> {
               child: Row(
                 children: [
                   TextButton(
-                    onPressed: () => setState(() => _f = const MediaFilter()),
+                    onPressed: () => setState(() => _f = MediaFilter()),
                     child: const Text('Temizle'),
                   ),
                   const Spacer(),
@@ -238,7 +328,7 @@ Future<String?> showMetaSettings(
   return showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
-      backgroundColor: const Color(0xFF181818),
+      backgroundColor: const Color(0xFF0A1530),
       title: const Text('Film ve dizi bilgileri'),
       content: SizedBox(
         width: 480,

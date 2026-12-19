@@ -7,8 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../ai_subtitle.dart';
 import '../play_item.dart';
 import '../store.dart';
+import '../theme.dart';
+import '../widgets.dart';
 import '../xtream.dart';
 
 const _fsChannel = MethodChannel('com.alexmercerind/media_kit_video');
@@ -56,6 +59,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _hideTitleTimer;
   Timer? _saveTimer;
 
+  // AI Altyazı: seçili (İngilizce) altyazı satırı Türkçeye çevrilip gösterilir.
+  final AiTranslator _ai = AiTranslator();
+  bool _aiOn = false;
+  String _aiText = '';
+  String _aiNote = '';
+  int _aiSeq = 0;
+  Tracks _tracks = const Tracks();
+  Track _track = const Track();
+
   bool get _desktop =>
       Platform.isWindows || Platform.isMacOS || Platform.isLinux;
   bool get _mobile => Platform.isAndroid || Platform.isIOS;
@@ -98,6 +110,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subs.add(_player.stream.position.listen((p) {
       if (p > const Duration(seconds: 2)) _retries = 0;
     }));
+    _tracks = _player.state.tracks;
+    _track = _player.state.track;
+    _subs.add(_player.stream.tracks.listen((t) {
+      if (mounted) setState(() => _tracks = t);
+      if (_aiOn && _aiNote.isNotEmpty) _aiPickSource();
+    }));
+    _subs.add(_player.stream.track.listen((t) {
+      if (mounted) setState(() => _track = t);
+    }));
+    _subs.add(_player.stream.subtitle.listen(_onSubtitleLine));
     _saveTimer =
         Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
     _start();
@@ -198,6 +220,203 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     setState(() => _controls = false);
     _root.requestFocus();
+  }
+
+  // ---- Ses / altyazı seçimi ----
+
+  List<AudioTrack> get _audioTracks => [
+        for (final a in _tracks.audio)
+          if (a.id != 'auto' && a.id != 'no') a
+      ];
+  List<SubtitleTrack> get _subTracks => [
+        for (final a in _tracks.subtitle)
+          if (a.id != 'auto' && a.id != 'no') a
+      ];
+
+  void _onSubtitleLine(List<String> lines) {
+    if (!_aiOn) return;
+    final text = lines.isEmpty ? '' : lines[0].trim();
+    final seq = ++_aiSeq;
+    if (text.isEmpty) {
+      if (mounted) setState(() => _aiText = '');
+      return;
+    }
+    _ai.translate(text).then((tr) {
+      if (!mounted || seq != _aiSeq || !_aiOn) return;
+      setState(() => _aiText = tr);
+    });
+  }
+
+  /// AI Altyazı için kaynak olarak İngilizce, yoksa ilk altyazı parçasını seçer.
+  void _aiPickSource() {
+    final subs = _subTracks;
+    if (subs.isEmpty) {
+      setState(() => _aiNote = _tracks.subtitle.isEmpty
+          ? 'Altyazı parçaları aranıyor…'
+          : 'Bu yayında çevrilecek altyazı yok.');
+      return;
+    }
+    final cur = _track.subtitle;
+    final curOk = subs.any((t) => t.id == cur.id);
+    if (!curOk) {
+      final en = subs.where((t) => isEnglishTrack(t.title, t.language));
+      _player.setSubtitleTrack(en.isNotEmpty ? en.first : subs.first);
+    }
+    setState(() => _aiNote = '');
+  }
+
+  void _toggleAi() {
+    if (_aiOn) {
+      setState(() {
+        _aiOn = false;
+        _aiText = '';
+        _aiNote = '';
+      });
+      return;
+    }
+    setState(() {
+      _aiOn = true;
+      _aiText = '';
+      _aiNote = 'AI Altyazı açılıyor…';
+    });
+    _aiPickSource();
+    if (_aiNote == 'AI Altyazı açılıyor…') setState(() => _aiNote = '');
+  }
+
+  Future<void> _openPanel() async {
+    _hideControlsTimer?.cancel();
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Kapat',
+      barrierColor: Colors.transparent,
+      pageBuilder: (ctx, _, __) => Align(
+        alignment: Alignment.bottomRight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 20, 84),
+          child: Material(
+            color: Colors.transparent,
+            child: StatefulBuilder(
+              builder: (ctx, setPanel) => _panel(ctx, setPanel),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted) _scheduleHide();
+  }
+
+  Widget _panelTitle(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Text(t,
+            style: const TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w700, color: kLight)),
+      );
+
+  Widget _panelRow(String label, bool on, VoidCallback tap) => Pressable(
+        radius: BorderRadius.circular(10),
+        onTap: tap,
+        builder: (_, __) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 22,
+                child: on
+                    ? const Icon(Icons.check, size: 18, color: kLight)
+                    : null,
+              ),
+              Expanded(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _panel(BuildContext ctx, StateSetter setPanel) {
+    final audio = _audioTracks;
+    final subs = _subTracks;
+    final curA = _track.audio.id;
+    final curS = _track.subtitle.id;
+    return GlassBox(
+      radius: BorderRadius.circular(18),
+      blur: 22,
+      tint: const Color(0xCC081230),
+      child: SizedBox(
+        width: 340,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: 10),
+            children: [
+              _panelTitle('Seslendirme'),
+              if (audio.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text('Tek ses parçası var.',
+                      style: TextStyle(color: Colors.white60, fontSize: 13)),
+                )
+              else
+                for (final a in audio)
+                  _panelRow(trackLabel(a.title, a.language, a.id), curA == a.id,
+                      () {
+                    _player.setAudioTrack(a);
+                    setPanel(() {});
+                  }),
+              _panelTitle('Altyazı'),
+              _panelRow('Kapalı', curS == 'no' && !_aiOn, () {
+                _player.setSubtitleTrack(SubtitleTrack.no());
+                if (_aiOn) {
+                  setState(() {
+                    _aiOn = false;
+                    _aiText = '';
+                  });
+                }
+                setPanel(() {});
+              }),
+              for (final t in subs)
+                _panelRow(trackLabel(t.title, t.language, t.id),
+                    curS == t.id && !_aiOn, () {
+                  if (_aiOn) {
+                    setState(() {
+                      _aiOn = false;
+                      _aiText = '';
+                    });
+                  }
+                  _player.setSubtitleTrack(t);
+                  setPanel(() {});
+                }),
+              if (subs.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text('Bu yayında altyazı parçası yok.',
+                      style: TextStyle(color: Colors.white60, fontSize: 13)),
+                ),
+              _panelTitle('Yapay zekâ'),
+              _panelRow('AI Altyazı: İngilizce → Türkçe çeviri', _aiOn, () {
+                _toggleAi();
+                setPanel(() {});
+              }),
+              if (_aiNote.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(38, 0, 16, 6),
+                  child: Text(_aiNote,
+                      style:
+                          const TextStyle(color: Colors.amber, fontSize: 12)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleFullscreen() async {
@@ -363,7 +582,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   controller: _video,
                   controls: NoVideoControls,
                   fit: BoxFit.contain,
+                  subtitleViewConfiguration: SubtitleViewConfiguration(
+                    visible: !_aiOn,
+                    style: const TextStyle(
+                      height: 1.35,
+                      fontSize: 30,
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                      backgroundColor: Color(0xAA000000),
+                    ),
+                    padding: EdgeInsets.fromLTRB(
+                        24, 16, 24, _controls ? 110 : 40),
+                  ),
                 ),
+                if (_aiOn && _aiText.isNotEmpty) _aiOverlay(),
                 StreamBuilder<bool>(
                   stream: _player.stream.buffering,
                   initialData: true,
@@ -381,6 +613,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
   }
+
+  Widget _aiOverlay() => Positioned(
+        left: 24,
+        right: 24,
+        bottom: _controls ? 110 : 40,
+        child: IgnorePointer(
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xB3050B1E),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _aiText,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 28,
+                    height: 1.35,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white),
+              ),
+            ),
+          ),
+        ),
+      );
 
   String get _titleText =>
       _item.isLive ? '${_index + 1}  ${_item.title}' : _item.title;
@@ -415,6 +673,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       );
 
+  Widget _circle(IconData icon, VoidCallback onTap,
+      {String? tooltip, double size = 22, bool autofocus = false}) {
+    final w = Pressable(
+      autofocus: autofocus,
+      radius: BorderRadius.circular(30),
+      onTap: () {
+        onTap();
+        _scheduleHide();
+      },
+      builder: (_, __) => Padding(
+        padding: const EdgeInsets.all(8),
+        child: Icon(icon, size: size, color: Colors.white),
+      ),
+    );
+    return tooltip == null ? w : Tooltip(message: tooltip, child: w);
+  }
+
   Widget _controlsLayer() {
     final fav = widget.store.isFav(_item.key);
     final vod = !_item.isLive;
@@ -424,19 +699,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Colors.black87, Colors.transparent, Colors.black87],
+            stops: [0, 0.22, 0.65, 1],
+            colors: [
+              Color(0xDD050B1E),
+              Colors.transparent,
+              Colors.transparent,
+              Color(0xEE050B1E),
+            ],
           ),
         ),
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               child: Row(
                 children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back),
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
+                  _circle(Icons.arrow_back, () => Navigator.of(context).maybePop(),
+                      tooltip: 'Geri', size: 26),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -459,16 +739,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Favori',
-                    icon: Icon(fav ? Icons.star : Icons.star_border,
-                        color: fav ? Colors.amber : Colors.white),
-                    onPressed: () async {
-                      await widget.store
-                          .toggleFav(_item.key, snap: _item.snap);
+                  _circle(
+                    fav ? Icons.star : Icons.star_border,
+                    () async {
+                      await widget.store.toggleFav(_item.key, snap: _item.snap);
                       if (mounted) setState(() {});
-                      _scheduleHide();
                     },
+                    tooltip: 'Favori',
+                    size: 26,
                   ),
                 ],
               ),
@@ -476,72 +754,73 @@ class _PlayerScreenState extends State<PlayerScreen> {
             const Spacer(),
             if (vod)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
                 child: _SeekBar(player: _player, onInteract: _scheduleHide),
               ),
             Padding(
-              padding: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
               child: Row(
                 children: [
-                  const SizedBox(width: 12),
-                  IconButton(
-                    iconSize: 36,
-                    icon: const Icon(Icons.skip_previous),
-                    onPressed: () {
-                      _open(_index - 1);
-                      _scheduleHide();
-                    },
-                  ),
                   StreamBuilder<bool>(
                     stream: _player.stream.playing,
                     initialData: _player.state.playing,
-                    builder: (_, snap) => IconButton(
+                    builder: (_, snap) => _circle(
+                      (snap.data ?? false) ? Icons.pause : Icons.play_arrow,
+                      _player.playOrPause,
+                      size: 34,
                       autofocus: true,
-                      iconSize: 48,
-                      icon: Icon((snap.data ?? false)
-                          ? Icons.pause_circle
-                          : Icons.play_circle),
-                      onPressed: () {
-                        _player.playOrPause();
-                        _scheduleHide();
-                      },
+                      tooltip: 'Oynat / Duraklat',
                     ),
                   ),
-                  IconButton(
-                    iconSize: 36,
-                    icon: const Icon(Icons.skip_next),
-                    onPressed: () {
-                      _open(_index + 1);
-                      _scheduleHide();
-                    },
-                  ),
-                  const SizedBox(width: 12),
-                  IconButton(
-                    iconSize: 28,
-                    tooltip: 'Sesi kapat/aç',
-                    icon: Icon(_volume <= 0
+                  _circle(Icons.skip_next, () => _open(_index + 1),
+                      size: 30, tooltip: 'Sonraki'),
+                  _circle(
+                    _volume <= 0
                         ? Icons.volume_off
                         : _volume < 50
                             ? Icons.volume_down
-                            : Icons.volume_up),
-                    onPressed: () {
-                      _toggleMute();
-                      _scheduleHide();
-                    },
+                            : Icons.volume_up,
+                    _toggleMute,
+                    tooltip: 'Sesi kapat/aç',
+                    size: 26,
                   ),
                   SizedBox(
-                    width: 140,
-                    child: Slider(
-                      value: _volume,
-                      min: 0,
-                      max: 100,
-                      onChanged: (v) {
-                        _setVolume(v);
-                        _scheduleHide();
-                      },
-                      onChangeEnd: (v) => widget.store.saveVolume(v),
+                    width: 110,
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        thumbShape:
+                            const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        activeTrackColor: Colors.white,
+                        inactiveTrackColor: Colors.white24,
+                        thumbColor: Colors.white,
+                      ),
+                      child: Slider(
+                        value: _volume,
+                        min: 0,
+                        max: 100,
+                        onChanged: (v) {
+                          _setVolume(v);
+                          _scheduleHide();
+                        },
+                        onChangeEnd: (v) => widget.store.saveVolume(v),
+                      ),
                     ),
                   ),
+                  if (vod) _TimeText(player: _player),
+                  if (!vod)
+                    Container(
+                      margin: const EdgeInsets.only(left: 8),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: kAccent,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text('● CANLI',
+                          style: TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w800)),
+                    ),
                   const Spacer(),
                   StreamBuilder<int?>(
                     stream: _player.stream.height,
@@ -556,19 +835,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       );
                     },
                   ),
+                  const SizedBox(width: 10),
+                  GlassButton(
+                    height: 34,
+                    icon: Icons.auto_awesome,
+                    label: 'AI Altyazı',
+                    selected: _aiOn,
+                    onTap: () {
+                      _toggleAi();
+                      _scheduleHide();
+                    },
+                  ),
+                  const SizedBox(width: 4),
+                  _circle(Icons.subtitles_outlined, _openPanel,
+                      tooltip: 'Ses ve altyazı', size: 26),
                   if (_desktop)
-                    IconButton(
-                      iconSize: 30,
+                    _circle(
+                      _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                      _toggleFullscreen,
                       tooltip: 'Tam ekran (F)',
-                      icon: Icon(_fullscreen
-                          ? Icons.fullscreen_exit
-                          : Icons.fullscreen),
-                      onPressed: () {
-                        _toggleFullscreen();
-                        _scheduleHide();
-                      },
+                      size: 30,
                     ),
-                  const SizedBox(width: 12),
                 ],
               ),
             ),
@@ -577,6 +864,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
   }
+}
+
+class _TimeText extends StatefulWidget {
+  final Player player;
+  const _TimeText({required this.player});
+
+  @override
+  State<_TimeText> createState() => _TimeTextState();
+}
+
+class _TimeTextState extends State<_TimeText> {
+  Duration _pos = Duration.zero;
+  Duration _dur = Duration.zero;
+  final List<StreamSubscription> _subs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _pos = widget.player.state.position;
+    _dur = widget.player.state.duration;
+    _subs.add(widget.player.stream.position.listen((p) {
+      if (mounted) setState(() => _pos = p);
+    }));
+    _subs.add(widget.player.stream.duration.listen((d) {
+      if (mounted) setState(() => _dur = d);
+    }));
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
+  }
+
+  String _fmt(Duration d) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60);
+    final s = d.inSeconds.remainder(60);
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 8),
+        child: Text('${_fmt(_pos)} / ${_fmt(_dur)}',
+            style: const TextStyle(fontSize: 13)),
+      );
 }
 
 /// Film ve bölümler için ilerleme çubuğu.
@@ -606,6 +943,9 @@ class _SeekBarState extends State<_SeekBar> {
     _subs.add(widget.player.stream.duration.listen((d) {
       if (mounted) setState(() => _dur = d);
     }));
+    _subs.add(widget.player.stream.buffer.listen((b) {
+      if (mounted) setState(() => _buf = b);
+    }));
   }
 
   @override
@@ -616,41 +956,40 @@ class _SeekBarState extends State<_SeekBar> {
     super.dispose();
   }
 
-  String _fmt(Duration d) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60);
-    final s = d.inSeconds.remainder(60);
-    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
-  }
+  Duration _buf = Duration.zero;
 
   @override
   Widget build(BuildContext context) {
     final max = _dur.inMilliseconds > 0 ? _dur.inMilliseconds.toDouble() : 1.0;
     final value =
         (_drag ?? _pos.inMilliseconds.toDouble()).clamp(0.0, max).toDouble();
-    return Row(
-      children: [
-        Text(_fmt(Duration(milliseconds: value.round())),
-            style: const TextStyle(fontSize: 13)),
-        Expanded(
-          child: Slider(
-            value: value,
-            min: 0,
-            max: max,
-            onChanged: (v) => setState(() => _drag = v),
-            onChangeEnd: (v) {
-              widget.player.seek(Duration(milliseconds: v.round()));
-              setState(() {
-                _pos = Duration(milliseconds: v.round());
-                _drag = null;
-              });
-              widget.onInteract();
-            },
-          ),
-        ),
-        Text(_fmt(_dur), style: const TextStyle(fontSize: 13)),
-      ],
+    final buf = _buf.inMilliseconds.toDouble().clamp(0.0, max).toDouble();
+    return SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        trackHeight: 4,
+        activeTrackColor: kAccent,
+        inactiveTrackColor: Colors.white24,
+        secondaryActiveTrackColor: Colors.white54,
+        thumbColor: kLight,
+        overlayColor: kLight.withOpacity(0.2),
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+        trackShape: const RectangularSliderTrackShape(),
+      ),
+      child: Slider(
+        value: value,
+        secondaryTrackValue: buf < value ? value : buf,
+        min: 0,
+        max: max,
+        onChanged: (v) => setState(() => _drag = v),
+        onChangeEnd: (v) {
+          widget.player.seek(Duration(milliseconds: v.round()));
+          setState(() {
+            _pos = Duration(milliseconds: v.round());
+            _drag = null;
+          });
+          widget.onInteract();
+        },
+      ),
     );
   }
 }

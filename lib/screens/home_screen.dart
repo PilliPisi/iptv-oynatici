@@ -64,9 +64,22 @@ class _HomeScreenState extends State<HomeScreen> {
   );
   bool _scanStarted = false;
   final Map<HomeTab, MediaFilter> _filters = {
-    HomeTab.movies: const MediaFilter(),
-    HomeTab.series: const MediaFilter(),
+    HomeTab.movies: MediaFilter(),
+    HomeTab.series: MediaFilter(),
   };
+  final Map<HomeTab, SortMode> _sorts = {
+    HomeTab.movies: SortMode.none,
+    HomeTab.series: SortMode.none,
+  };
+  // Filtre/sıralama açıkken ekranda gösterilen sonuç sayısı (önce 10, sonra +20).
+  final Map<HomeTab, int> _shown = {
+    HomeTab.movies: 10,
+    HomeTab.series: 10,
+  };
+  String _liveSub = 'all';
+  List<Channel>? _liveTagsFor;
+  Map<int, Set<String>> _liveTags = {};
+  Map<String, int> _liveSubCounts = {};
   List<Entry<Movie>>? _movieEntries;
   String _movieEntriesSig = '';
   List<Entry<Series>>? _seriesEntries;
@@ -103,8 +116,18 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  DateTime _lastMetaUi = DateTime.fromMillisecondsSinceEpoch(0);
+
   void _onMeta() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // Tarama sürerken arayüzü en fazla 8 saniyede bir yenile (donmasın).
+    final now = DateTime.now();
+    if (_meta.scanning &&
+        now.difference(_lastMetaUi) < const Duration(seconds: 8)) {
+      return;
+    }
+    _lastMetaUi = now;
+    setState(() {});
   }
 
   @override
@@ -184,7 +207,15 @@ class _HomeScreenState extends State<HomeScreen> {
       return Scaffold(
         key: _scaffoldKey,
         drawer: wide ? null : Drawer(width: 300, child: SafeArea(child: _sidebar())),
-        body: SafeArea(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [kBg2, kBg],
+            ),
+          ),
+          child: SafeArea(
           child: Column(
             children: [
               _topBar(wide),
@@ -206,6 +237,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
+        ),
         ),
       );
     });
@@ -254,7 +286,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: TextField(
                   controller: _searchCtl,
                   enabled: canSearch,
-                  onChanged: (v) => setState(() => _query = v),
+                  onChanged: (v) => setState(() {
+                    _query = v;
+                    _shown[_tab] = 10;
+                  }),
                   decoration: InputDecoration(
                     hintText: hint,
                     prefixIcon: const Icon(Icons.search),
@@ -315,27 +350,49 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openFilter(HomeTab t) async {
     final isMovie = t == HomeTab.movies;
-    final genres = isMovie
-        ? buildGenreList(_movieList())
-        : buildGenreList(_seriesList());
-    final actors = isMovie
-        ? buildActorIndex(_movieList())
-        : buildActorIndex(_seriesList());
-    final total = isMovie ? _catalog.movies.length : _catalog.series.length;
-    final info = _meta.scanning
-        ? 'Tarama sürüyor (${_meta.done}/${_meta.total}); sonuçlar tarama ilerledikçe çoğalır.'
-        : 'Toplam $total yapım. Türü bilinen: ${genres.isEmpty ? 0 : (isMovie ? _movieList() : _seriesList()).where((e) => e.genres.isNotEmpty).length}.';
+    final list = isMovie ? _movieList() : _seriesList();
+    final visible = list.where((e) => !e.hidden).toList();
     final res = await showDialog<MediaFilter>(
       context: context,
       builder: (_) => FilterDialog(
         initial: _filters[t]!,
-        genres: genres,
-        actors: actors,
+        genres: _cached('g${isMovie ? 'm' : 's'}', () => buildGenreList(visible)),
+        actors: _cached('a${isMovie ? 'm' : 's'}', () => buildActorIndex(visible)),
+        directors:
+            _cached('d${isMovie ? 'm' : 's'}', () => buildDirectorIndex(visible)),
+        platforms: [
+          for (final p in platformNames)
+            if (visible.any((e) => e.platforms.contains(p))) p
+        ],
+        studios: [
+          for (final p in studioNames)
+            if (visible.any((e) => e.studios.contains(p))) p
+        ],
+        hasSub: visible.any((e) => e.sub),
         noun: isMovie ? 'film' : 'dizi',
-        info: info,
+        info: _meta.scanning
+            ? 'Tarama sürüyor (${_meta.done}/${_meta.total}); sonuçlar tarama ilerledikçe çoğalır.'
+            : 'Toplam ${visible.length} yapım. Türü bilinen: ${visible.where((e) => e.genres.isNotEmpty).length}, '
+                'oyuncusu bilinen: ${visible.where((e) => e.cast.isNotEmpty).length}, '
+                'yönetmeni bilinen: ${visible.where((e) => e.directors.isNotEmpty).length}.',
       ),
     );
-    if (res != null && mounted) setState(() => _filters[t] = res);
+    if (res != null && mounted) {
+      setState(() {
+        _filters[t] = res;
+        _shown[t] = 10;
+      });
+    }
+  }
+
+  final Map<String, (String, dynamic)> _memo = {};
+  T _cached<T>(String name, T Function() build) {
+    final sig = '${_meta.version}|${_catalog.movies.length}|${_catalog.series.length}';
+    final m = _memo[name];
+    if (m != null && m.$1 == sig) return m.$2 as T;
+    final v = build();
+    _memo[name] = (sig, v);
+    return v;
   }
 
   String _catName(List<ChannelCategory> cats, String id) {
@@ -399,108 +456,172 @@ class _HomeScreenState extends State<HomeScreen> {
                 orElse: () => const ChannelCategory('all', 'Tümü'))
             .name;
 
-    return SizedBox(
-      height: 52,
-      child: Row(
-        children: [
-          Expanded(
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              children: [
-                for (final t in HomeTab.values) ...[
-                  Pressable(
-                    radius: BorderRadius.circular(10),
-                    onTap: () => _selectTab(t),
-                    builder: (_, __) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: t == _tab ? Colors.white : kSurface,
-                        borderRadius: BorderRadius.circular(10),
+    final canFilter = _tab == HomeTab.movies || _tab == HomeTab.series;
+    final f = _filters[_tab];
+    final sort = _sorts[_tab] ?? SortMode.none;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 56,
+          child: Row(
+            children: [
+              Expanded(
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                  children: [
+                    for (final t in HomeTab.values) ...[
+                      GlassButton(
+                        label: _labels[t]!,
+                        selected: t == _tab,
+                        onTap: () => _selectTab(t),
                       ),
-                      child: Text(
-                        _labels[t]!,
-                        style: TextStyle(
-                          color: t == _tab ? Colors.black : Colors.white,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-              ],
-            ),
-          ),
-          if (_tab == HomeTab.movies || _tab == HomeTab.series)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Pressable(
-                radius: BorderRadius.circular(10),
-                onTap: () => _openFilter(_tab),
-                builder: (_, __) {
-                  final f = _filters[_tab]!;
-                  return Container(
-                    height: 36,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: f.active ? kAccent : kSurface,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.filter_list, size: 18),
-                        const SizedBox(width: 6),
-                        Text(
-                          f.filterCount > 0
-                              ? 'Filtre (${f.filterCount})'
-                              : 'Filtre',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          if (hasCats)
-            Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: PopupMenuButton<String>(
-                tooltip: 'Kategori seç',
-                onSelected: (v) => setState(() => _cat[_tab] = v),
-                itemBuilder: (_) => [
-                  const PopupMenuItem<String>(value: 'all', child: Text('Tümü')),
-                  for (final c in cats)
-                    PopupMenuItem<String>(value: c.id, child: Text(c.name)),
-                ],
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 220),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: kSurface,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          'Kategori: $catName',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      const Icon(Icons.arrow_drop_down),
+                      const SizedBox(width: 8),
                     ],
-                  ),
+                  ],
                 ),
               ),
+              if (canFilter) ...[
+                GlassButton(
+                  icon: Icons.filter_list,
+                  label: f!.filterCount > 0
+                      ? 'Filtre (${f.filterCount})'
+                      : 'Filtre',
+                  selected: f.active,
+                  onTap: () => _openFilter(_tab),
+                ),
+                const SizedBox(width: 8),
+                PopupMenuButton<SortMode>(
+                  tooltip: 'Sırala',
+                  onSelected: (v) => setState(() {
+                    _sorts[_tab] = v;
+                    _shown[_tab] = 10;
+                  }),
+                  itemBuilder: (_) => [
+                    for (final e in sortLabels.entries)
+                      CheckedPopupMenuItem<SortMode>(
+                        value: e.key,
+                        checked: e.key == sort,
+                        child: Text(e.value),
+                      ),
+                  ],
+                  child: IgnorePointer(
+                    child: GlassButton(
+                      icon: Icons.sort,
+                      label: sort == SortMode.none
+                          ? 'Sırala'
+                          : sortLabels[sort]!,
+                      selected: sort != SortMode.none,
+                      onTap: () {},
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (hasCats)
+                Padding(
+                  padding: const EdgeInsets.only(right: 16),
+                  child: PopupMenuButton<String>(
+                    tooltip: 'Kategori seç',
+                    onSelected: (v) => setState(() {
+                      _cat[_tab] = v;
+                      _shown[_tab] = 10;
+                    }),
+                    itemBuilder: (_) => [
+                      const PopupMenuItem<String>(
+                          value: 'all', child: Text('Tümü')),
+                      for (final c in cats)
+                        PopupMenuItem<String>(
+                            value: c.id, child: Text(c.name)),
+                    ],
+                    child: IgnorePointer(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 240),
+                        child: GlassButton(
+                          icon: Icons.category_outlined,
+                          label: catName,
+                          onTap: () {},
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (_tab == HomeTab.live) _liveSubRow(),
+      ],
+    );
+  }
+
+  // ----- Canlı TV alt kategorileri -----
+
+  static const _liveSubs = <String, String>{
+    'Spor': r'spor|sport|futbol|bein|nba|\bmac\b|football|\bfc\b|ligue|serie a|dazn|eurosport',
+    'Haber': r'haber|news|nachrichten|\bcnn\b|\bntv\b|tgrt|bloomberg|euronews|\bbbc\b',
+    'Ulusal': r'ulusal|trt ?1|\batv\b|kanal d|show ?tv|star ?tv|\bnow\b|tv ?8|kanal ?7|beyaz ?tv|tv ?100|halk ?tv|sozcu',
+    'Yerel': r'yerel',
+    'Müzik': r'muzik|music|\bmtv\b|kral|power ?(turk|tv)|dream ?turk|number ?one|\bnr1\b',
+    'Sinema': r'sinema|cinema|film|movie|yesilcam',
+    'Belgesel': r'belgesel|documentary|nat ?geo|national geographic|discovery|history|doku',
+    'Çocuk': r'cocuk|kids|kinder|cartoon|minika|nick|disney',
+    'Dini': r'dini|diyanet|islam|semerkand|hilal|kuran',
+    'Eğitim': r'egitim|ders|\beba\b',
+    'Yabancı': r'^(?!.*(turk|kktc))',
+  };
+  static final _liveSubRe = {
+    for (final e in _liveSubs.entries) e.key: RegExp(e.value)
+  };
+
+  void _ensureLiveTags() {
+    if (identical(_liveTagsFor, _catalog.channels)) return;
+    _liveTagsFor = _catalog.channels;
+    final cats = {for (final c in _catalog.liveCats) c.id: normalizeText(c.name)};
+    final tags = <int, Set<String>>{};
+    final counts = <String, int>{};
+    for (final c in _catalog.channels) {
+      final catN = cats[c.categoryId] ?? '';
+      final nameN = c.search;
+      final set = <String>{};
+      for (final e in _liveSubRe.entries) {
+        final hit = e.key == 'Yabancı'
+            ? e.value.hasMatch(catN)
+            : (e.value.hasMatch(catN) || e.value.hasMatch(nameN));
+        if (hit) {
+          set.add(e.key);
+          counts[e.key] = (counts[e.key] ?? 0) + 1;
+        }
+      }
+      tags[c.id] = set;
+    }
+    _liveTags = tags;
+    _liveSubCounts = counts;
+  }
+
+  Widget _liveSubRow() {
+    _ensureLiveTags();
+    final names = [
+      for (final k in _liveSubs.keys)
+        if ((_liveSubCounts[k] ?? 0) > 0) k
+    ];
+    if (names.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+        children: [
+          for (final k in ['all', ...names]) ...[
+            GlassButton(
+              height: 34,
+              label: k == 'all' ? 'Hepsi' : k,
+              selected: _liveSub == k,
+              onTap: () => setState(() => _liveSub = k),
             ),
+            const SizedBox(width: 8),
+          ],
         ],
       ),
     );
@@ -551,15 +672,21 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       return _loading();
     }
+    _ensureLiveTags();
     final q = normalizeText(_query.trim());
     final cat = _cat[HomeTab.live]!;
-    final List<Channel> list;
+    List<Channel> list;
     if (q.isNotEmpty) {
       list = _catalog.channels.where((c) => c.search.contains(q)).toList();
     } else if (cat == 'all') {
       list = _catalog.channels;
     } else {
       list = _catalog.channels.where((c) => c.categoryId == cat).toList();
+    }
+    if (_liveSub != 'all') {
+      list = list
+          .where((c) => _liveTags[c.id]?.contains(_liveSub) ?? false)
+          .toList();
     }
     if (list.isEmpty) return _empty('Sonuç bulunamadı');
     return GridView.builder(
@@ -608,18 +735,63 @@ class _HomeScreenState extends State<HomeScreen> {
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
       );
 
-  Widget _filteredGrid<T>(
-    FilterResult<T> r,
-    MediaFilter f,
+  Widget _moreButton(HomeTab t, int remaining) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
+        child: SizedBox(
+          width: double.infinity,
+          child: Pressable(
+            radius: BorderRadius.circular(16),
+            onTap: () => setState(() => _shown[t] = (_shown[t] ?? 10) + 20),
+            builder: (_, __) => GlassBox(
+              radius: BorderRadius.circular(16),
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.expand_more, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Text('Daha fazla gör ($remaining sonuç daha)',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 15)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+  /// Filtre ya da sıralama açıkken: önce 10 sonuç, altta "Daha fazla gör".
+  Widget _pagedResults<T>(
+    HomeTab tab,
+    List<Entry<T>> base,
     String noun,
     Widget Function(Entry<T>) card,
   ) {
-    if (r.together.isEmpty && r.rest.isEmpty && !r.noTogether) {
+    final f = _filters[tab]!;
+    final r = applyFilter<T>(base, f, _sorts[tab] ?? SortMode.none);
+    final total = r.together.length + r.rest.length;
+    if (total == 0 && !r.noTogether) {
       return _empty(_meta.scanning
           ? 'Sonuç bulunamadı. Tarama sürüyor, biraz sonra tekrar dene.'
           : 'Bu filtrelere uyan $noun bulunamadı.');
     }
-    final slivers = <Widget>[];
+    var budget = _shown[tab] ?? 10;
+    final topT = r.together.take(budget).toList();
+    budget -= topT.length;
+    final topR = r.rest.take(budget < 0 ? 0 : budget).toList();
+    final shown = topT.length + topR.length;
+
+    final slivers = <Widget>[
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          child: Text(
+            '$total sonuç${_meta.scanning ? ' (tarama sürüyor, çoğalabilir)' : ''}',
+            style: const TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+        ),
+      ),
+    ];
     void grid(List<Entry<T>> l) {
       slivers.add(SliverPadding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -631,25 +803,29 @@ class _HomeScreenState extends State<HomeScreen> {
       ));
     }
 
-    final multi = f.actors.length >= 2;
-    if (multi) {
+    if (f.actors.length >= 2) {
       if (r.noTogether) {
         slivers.add(SliverToBoxAdapter(
             child: _banner('Birlikte oynadıkları bir $noun bulunamadı')));
       } else {
         slivers.add(SliverToBoxAdapter(
             child: _header('Birlikte oynadıkları (${r.together.length})')));
-        grid(r.together);
+        grid(topT);
       }
-      if (r.rest.isNotEmpty) {
+      if (topR.isNotEmpty) {
         slivers.add(SliverToBoxAdapter(
-            child: _header('Seçili oyuncuların diğer yapımları (${r.rest.length})')));
-        grid(r.rest);
+            child: _header(
+                'Seçili oyuncuların diğer yapımları (${r.rest.length})')));
+        grid(topR);
       }
     } else {
-      grid(r.rest);
+      grid(topR.isEmpty ? topT : topR);
     }
-    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 24)));
+    if (shown < total) {
+      slivers.add(SliverToBoxAdapter(child: _moreButton(tab, total - shown)));
+    } else {
+      slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 24)));
+    }
     return CustomScrollView(slivers: slivers);
   }
 
@@ -667,25 +843,27 @@ class _HomeScreenState extends State<HomeScreen> {
     final q = normalizeText(_query.trim());
     final cat = _cat[HomeTab.movies]!;
     final f = _filters[HomeTab.movies]!;
+    final sorted = (_sorts[HomeTab.movies] ?? SortMode.none) != SortMode.none;
     var base = _movieList();
     if (q.isNotEmpty) {
       base = base.where((e) => e.item.search.contains(q)).toList();
     } else if (cat != 'all') {
       base = base.where((e) => e.item.categoryId == cat).toList();
+    } else {
+      base = base.where((e) => !e.hidden).toList();
     }
-    if (!f.active) {
-      if (base.isEmpty) return _empty('Sonuç bulunamadı');
-      return GridView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        gridDelegate: _posterGrid,
-        itemCount: base.length,
-        itemBuilder: (_, i) => _movieCard(base[i].item,
-            badge: _badge(base[i].rating, base[i].imdb)),
-      );
+    Widget card(Entry<Movie> e) =>
+        _movieCard(e.item, badge: _badge(e.rating, e.imdb));
+    if (f.active || sorted) {
+      return _pagedResults<Movie>(HomeTab.movies, base, 'film', card);
     }
-    final r = applyFilter<Movie>(base, f);
-    return _filteredGrid<Movie>(r, f, 'film',
-        (e) => _movieCard(e.item, badge: _badge(e.rating, e.imdb)));
+    if (base.isEmpty) return _empty('Sonuç bulunamadı');
+    return GridView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      gridDelegate: _posterGrid,
+      itemCount: base.length,
+      itemBuilder: (_, i) => card(base[i]),
+    );
   }
 
   Widget _movieCard(Movie m, {String? badge}) {
@@ -711,25 +889,27 @@ class _HomeScreenState extends State<HomeScreen> {
     final q = normalizeText(_query.trim());
     final cat = _cat[HomeTab.series]!;
     final f = _filters[HomeTab.series]!;
+    final sorted = (_sorts[HomeTab.series] ?? SortMode.none) != SortMode.none;
     var base = _seriesList();
     if (q.isNotEmpty) {
       base = base.where((e) => e.item.search.contains(q)).toList();
     } else if (cat != 'all') {
       base = base.where((e) => e.item.categoryId == cat).toList();
+    } else {
+      base = base.where((e) => !e.hidden).toList();
     }
-    if (!f.active) {
-      if (base.isEmpty) return _empty('Sonuç bulunamadı');
-      return GridView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        gridDelegate: _posterGrid,
-        itemCount: base.length,
-        itemBuilder: (_, i) => _seriesCard(base[i].item,
-            badge: _badge(base[i].rating, base[i].imdb)),
-      );
+    Widget card(Entry<Series> e) =>
+        _seriesCard(e.item, badge: _badge(e.rating, e.imdb));
+    if (f.active || sorted) {
+      return _pagedResults<Series>(HomeTab.series, base, 'dizi', card);
     }
-    final r = applyFilter<Series>(base, f);
-    return _filteredGrid<Series>(r, f, 'dizi',
-        (e) => _seriesCard(e.item, badge: _badge(e.rating, e.imdb)));
+    if (base.isEmpty) return _empty('Sonuç bulunamadı');
+    return GridView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      gridDelegate: _posterGrid,
+      itemCount: base.length,
+      itemBuilder: (_, i) => card(base[i]),
+    );
   }
 
   Widget _seriesCard(Series s, {String? badge}) {

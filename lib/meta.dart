@@ -77,6 +77,17 @@ List<String> canonGenres(String raw) {
   return out;
 }
 
+bool isAdultCat(String name) {
+  final t = normalizeText(name);
+  return t.contains('xxx') || t.contains('adult') || t.contains('+18');
+}
+
+/// Film listesinde duran ama aslında dizi bölümü olan kategoriler (TR/DIZI ~ PAZARTESI gibi).
+bool isEpisodeCat(String name) {
+  final t = normalizeText(name);
+  return t.contains('/dizi') || t.contains('/serie') || t.startsWith('dizi');
+}
+
 List<String> splitNames(String raw) {
   final out = <String>[];
   for (final part in raw.split(RegExp(r'[,;|/]'))) {
@@ -107,6 +118,8 @@ String cleanTitle(String name) {
 // Bir film ya da dizi hakkında toplanan bilgi
 // ---------------------------------------------------------------------------
 
+const kMetaVer = 2;
+
 class Meta {
   final List<String> genres;
   final List<String> cast;
@@ -116,6 +129,10 @@ class Meta {
   final String imdbId;
   final int tmdbId;
   final int lvl; // 1: sunucu bilgisi, 2: TMDB ile zenginleştirildi
+  final List<String> directors;
+  final List<String> studios;
+  final List<String> networks;
+  final int ver; // veri sürümü; eskiyse yönetmen bilgisi için yeniden taranır
   late final Set<String> castNorm = cast.map(normalizeText).toSet();
 
   Meta({
@@ -127,6 +144,10 @@ class Meta {
     this.imdbId = '',
     this.tmdbId = 0,
     this.lvl = 1,
+    this.directors = const [],
+    this.studios = const [],
+    this.networks = const [],
+    this.ver = kMetaVer,
   });
 
   Meta withRating(double r, {required bool imdb}) => Meta(
@@ -138,6 +159,10 @@ class Meta {
         imdbId: imdbId,
         tmdbId: tmdbId,
         lvl: lvl,
+        directors: directors,
+        studios: studios,
+        networks: networks,
+        ver: ver,
       );
 
   Map<String, dynamic> toJson() => {
@@ -149,6 +174,10 @@ class Meta {
         'i': imdbId,
         't': tmdbId,
         'l': lvl,
+        'd': directors,
+        's': studios,
+        'n': networks,
+        'v': ver,
       };
 
   factory Meta.fromJson(Map<String, dynamic> j) => Meta(
@@ -160,11 +189,16 @@ class Meta {
         imdbId: '${j['i']}',
         tmdbId: (j['t'] as num).toInt(),
         lvl: (j['l'] as num).toInt(),
+        directors: ((j['d'] as List?) ?? const []).map((e) => '$e').toList(),
+        studios: ((j['s'] as List?) ?? const []).map((e) => '$e').toList(),
+        networks: ((j['n'] as List?) ?? const []).map((e) => '$e').toList(),
+        ver: (j['v'] as num?)?.toInt() ?? 1,
       );
 
   factory Meta.fromSeries(Series s) => Meta(
         genres: canonGenres(s.genre),
         cast: splitNames(s.cast),
+        directors: splitNames(s.director),
         year: s.year,
         rating: s.rating,
         tmdbId: s.tmdbId,
@@ -175,11 +209,12 @@ class Meta {
 class _ProviderInfo {
   final List<String> genres;
   final List<String> cast;
+  final List<String> directors;
   final int year;
   final double rating;
   final int tmdbId;
-  const _ProviderInfo(
-      this.genres, this.cast, this.year, this.rating, this.tmdbId);
+  const _ProviderInfo(this.genres, this.cast, this.directors, this.year,
+      this.rating, this.tmdbId);
 }
 
 _ProviderInfo? _parseProviderInfo(String body) {
@@ -192,6 +227,7 @@ _ProviderInfo? _parseProviderInfo(String body) {
   return _ProviderInfo(
     canonGenres(_str(info['genre'])),
     splitNames(actors),
+    splitNames(_str(info['director'])),
     yearFromDate(_str(info['releasedate'] ?? info['releaseDate'] ?? info['year'])),
     double.tryParse(_str(info['rating'])) ?? 0,
     int.tryParse(_str(info['tmdb_id'] ?? info['tmdb'])) ?? 0,
@@ -304,13 +340,23 @@ class MetaStore extends ChangeNotifier {
 
       // Diziler: bilgi zaten liste içinde gelir, ağ gerekmez.
       for (final s in cat.series) {
-        data.putIfAbsent('s:${s.id}', () => Meta.fromSeries(s));
+        final cur = data['s:${s.id}'];
+        if (cur == null || (cur.lvl < 2 && cur.ver < kMetaVer)) {
+          data['s:${s.id}'] = Meta.fromSeries(s);
+        }
       }
 
+      final skipCat = <String>{
+        for (final c in cat.movieCats)
+          if (isAdultCat(c.name) || isEpisodeCat(c.name)) c.id,
+      };
       final tasks = <_Task>[];
       for (final m in cat.movies) {
+        if (skipCat.contains(m.categoryId)) continue;
         final cur = data['m:${m.id}'];
-        if (cur == null || (key.isNotEmpty && cur.lvl < 2)) {
+        if (cur == null ||
+            cur.ver < kMetaVer ||
+            (key.isNotEmpty && cur.lvl < 2)) {
           tasks.add(_Task('m:${m.id}', movie: m));
         }
       }
@@ -343,7 +389,7 @@ class MetaStore extends ChangeNotifier {
         }
       }
 
-      final workers = key.isEmpty ? 3 : 6;
+      final workers = key.isEmpty ? 6 : 8;
       await Future.wait([for (var i = 0; i < workers; i++) worker()]);
       await _applyImdb();
       await _save();
@@ -423,8 +469,37 @@ class MetaStore extends ChangeNotifier {
       imdbId = _str(d['imdb_id']);
     }
     final vote = double.tryParse(_str(d['vote_average'])) ?? 0;
+    var directors = base.directors;
+    final dirs = <String>[];
+    if (tv) {
+      final cb = d['created_by'];
+      if (cb is List) {
+        for (final c in cb) {
+          if (c is Map && _str(c['name']).isNotEmpty) dirs.add(_str(c['name']));
+        }
+      }
+    } else if (cr is Map && cr['crew'] is List) {
+      for (final c in cr['crew'] as List) {
+        if (c is Map &&
+            _str(c['job']) == 'Director' &&
+            _str(c['name']).isNotEmpty &&
+            !dirs.contains(_str(c['name']))) {
+          dirs.add(_str(c['name']));
+        }
+      }
+    }
+    if (dirs.isNotEmpty) directors = dirs;
+    List<String> names(dynamic l) => l is List
+        ? [
+            for (final c in l)
+              if (c is Map && _str(c['name']).isNotEmpty) _str(c['name']),
+          ]
+        : <String>[];
     return Meta(
       genres: genres,
+      directors: directors,
+      studios: names(d['production_companies']),
+      networks: tv ? names(d['networks']) : const [],
       cast: cast,
       year: year > 0 ? year : base.year,
       rating: base.rating > 0 ? base.rating : vote,
@@ -446,6 +521,7 @@ class MetaStore extends ChangeNotifier {
         meta = Meta(
           genres: p.genres,
           cast: p.cast,
+          directors: p.directors,
           year: p.year > 0 ? p.year : m.year,
           rating: p.rating > 0 ? p.rating : m.rating,
           tmdbId: p.tmdbId > 0 ? p.tmdbId : m.tmdbId,
@@ -487,6 +563,9 @@ class MetaStore extends ChangeNotifier {
         imdbId: m.imdbId,
         tmdbId: m.tmdbId,
         lvl: 2,
+        directors: m.directors,
+        studios: m.studios,
+        networks: m.networks,
       );
 
   // ---- IMDb puanları ----

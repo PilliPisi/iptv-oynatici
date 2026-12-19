@@ -12,54 +12,78 @@ const sortLabels = <SortMode, String>{
   SortMode.nameAsc: 'Ad: A\'dan Z\'ye',
 };
 
-/// Kullanıcının seçtiği filtreler.
+const kYearMin = 1950;
+final int kYearMax = DateTime.now().year;
+
+/// Kullanıcının seçtiği filtreler (sıralama ayrıdır).
 class MediaFilter {
   final Set<String> genres;
   final double minRating;
   final double maxRating;
+  final int yearMin;
+  final int yearMax;
   final bool dub;
   final bool sub;
   final List<String> actors;
-  final SortMode sort;
+  final List<String> directors;
+  final Set<String> platforms;
+  final Set<String> studios;
 
-  const MediaFilter({
+  MediaFilter({
     this.genres = const {},
     this.minRating = 0,
     this.maxRating = 10,
+    int? yearMin,
+    int? yearMax,
     this.dub = false,
     this.sub = false,
     this.actors = const [],
-    this.sort = SortMode.none,
-  });
+    this.directors = const [],
+    this.platforms = const {},
+    this.studios = const {},
+  })  : yearMin = yearMin ?? kYearMin,
+        yearMax = yearMax ?? DateTime.now().year;
 
   bool get ratingActive => minRating > 0 || maxRating < 10;
+  bool get yearActive => yearMin > kYearMin || yearMax < kYearMax;
 
-  /// Sıralama dışındaki filtrelerin sayısı (düğmedeki rozet için).
   int get filterCount =>
       (genres.isNotEmpty ? 1 : 0) +
       (ratingActive ? 1 : 0) +
+      (yearActive ? 1 : 0) +
       (dub || sub ? 1 : 0) +
-      (actors.isNotEmpty ? 1 : 0);
+      (actors.isNotEmpty ? 1 : 0) +
+      (directors.isNotEmpty ? 1 : 0) +
+      (platforms.isNotEmpty ? 1 : 0) +
+      (studios.isNotEmpty ? 1 : 0);
 
-  bool get active => filterCount > 0 || sort != SortMode.none;
+  bool get active => filterCount > 0;
 
   MediaFilter copyWith({
     Set<String>? genres,
     double? minRating,
     double? maxRating,
+    int? yearMin,
+    int? yearMax,
     bool? dub,
     bool? sub,
     List<String>? actors,
-    SortMode? sort,
+    List<String>? directors,
+    Set<String>? platforms,
+    Set<String>? studios,
   }) =>
       MediaFilter(
         genres: genres ?? this.genres,
         minRating: minRating ?? this.minRating,
         maxRating: maxRating ?? this.maxRating,
+        yearMin: yearMin ?? this.yearMin,
+        yearMax: yearMax ?? this.yearMax,
         dub: dub ?? this.dub,
         sub: sub ?? this.sub,
         actors: actors ?? this.actors,
-        sort: sort ?? this.sort,
+        directors: directors ?? this.directors,
+        platforms: platforms ?? this.platforms,
+        studios: studios ?? this.studios,
       );
 }
 
@@ -68,6 +92,7 @@ class Entry<T> {
   final T item;
   final String key;
   final String name;
+  final String nameKey;
   final int added;
   final int year;
   final double rating;
@@ -75,13 +100,19 @@ class Entry<T> {
   final List<String> genres;
   final List<String> cast;
   final Set<String> castNorm;
+  final Set<String> directorsNorm;
+  final List<String> directors;
+  final Set<String> platforms;
+  final Set<String> studios;
   final bool dub;
   final bool sub;
+  final bool hidden; // yetişkin ya da dizi bölümü: filtre sonuçlarına girmez
 
   const Entry({
     required this.item,
     required this.key,
     required this.name,
+    required this.nameKey,
     required this.added,
     required this.year,
     required this.rating,
@@ -89,57 +120,137 @@ class Entry<T> {
     required this.genres,
     required this.cast,
     required this.castNorm,
+    required this.directors,
+    required this.directorsNorm,
+    required this.platforms,
+    required this.studios,
     required this.dub,
     required this.sub,
+    required this.hidden,
   });
 }
 
-final _dubRe = RegExp(r'dublaj|\btr[ ._\-]?dub|turkce ses');
+final _dubRe = RegExp(r'dublaj|\btr[ ._\-]?dub|turkce ses|(^|[\s\-\(\[])tr[\)\]]?$');
 final _subRe = RegExp(r'alt ?yazi|\btr[ ._\-]?sub|turkce alt');
 
-/// Ad ve kategori adından Türkçe dublaj / altyazı olup olmadığını tahmin eder.
+/// Ad ve kategori adından dublaj / altyazı tahmini.
+/// Bu sunucuda "(DUAL)" kategorileri ve adı "TR" ile biten filmler Türkçe dublajlıdır.
 ({bool dub, bool sub}) languageFlags(String name, String categoryName) {
-  final t = normalizeText('$name $categoryName');
-  return (dub: _dubRe.hasMatch(t), sub: _subRe.hasMatch(t));
+  final n = normalizeText(name.trim());
+  final c = normalizeText(categoryName);
+  final dub = c.contains('dual') || _dubRe.hasMatch(n) || c.contains('dublaj');
+  final sub = _subRe.hasMatch(n) || _subRe.hasMatch(c);
+  return (dub: dub, sub: sub);
 }
 
-Entry<Movie> movieEntry(Movie m, Meta? meta, String catName) {
-  final lang = languageFlags(m.name, catName);
-  final r = (meta != null && meta.rating > 0) ? meta.rating : m.rating;
-  return Entry<Movie>(
-    item: m,
-    key: 'movie:${m.id}',
-    name: m.name,
-    added: m.added,
-    year: (meta != null && meta.year > 0) ? meta.year : m.year,
+const _platformPatterns = <String, String>{
+  'Netflix': r'netflix',
+  'Disney+': r'disney',
+  'Amazon Prime': r'amazon|prime',
+  'Apple TV+': r'apple',
+  'HBO Max': r'\bhbo\b|blutv|hbo max',
+  'Exxen': r'exxen',
+  'Gain': r'\bgain\b',
+  'TOD': r'\btod\b|beinconnect',
+  'TRT Tabii': r'tabii',
+  'Puhu': r'puhu',
+  'Turkcell TV+': r'turkcell',
+  'Paramount+': r'paramount',
+  'Vodafone TV': r'vodafone',
+};
+const _studioPatterns = <String, String>{
+  'Marvel': r'marvel',
+  'DC': r'\bdc\b|dc comics|dc entertainment|dc films|dc studios|batman|superman',
+  'Disney': r'walt disney|disney',
+  'Pixar': r'pixar',
+  'Lucasfilm / Star Wars': r'lucasfilm|star wars',
+  'Warner Bros.': r'warner',
+  'Universal': r'universal',
+  'Paramount': r'paramount',
+  'Sony / Columbia': r'sony|columbia',
+  '20th Century': r'20th century',
+  'DreamWorks': r'dreamworks',
+  'Lionsgate': r'lionsgate',
+  'A24': r'\ba24\b',
+  'Legendary': r'legendary',
+  'Blumhouse': r'blumhouse',
+  'Netflix': r'netflix',
+  'Amazon MGM': r'amazon|\bmgm\b|metro-goldwyn',
+};
+final _platformRe = {
+  for (final e in _platformPatterns.entries) e.key: RegExp(e.value)
+};
+final _studioRe = {
+  for (final e in _studioPatterns.entries) e.key: RegExp(e.value)
+};
+final List<String> platformNames = _platformPatterns.keys.toList();
+final List<String> studioNames = _studioPatterns.keys.toList();
+
+Set<String> _match(Map<String, RegExp> m, String text) =>
+    {for (final e in m.entries) if (e.value.hasMatch(text)) e.key};
+
+Entry<T> _entry<T>({
+  required T item,
+  required String key,
+  required String name,
+  required int added,
+  required int fallbackYear,
+  required double fallbackRating,
+  required Meta? meta,
+  required String catName,
+  required bool hidden,
+}) {
+  final lang = languageFlags(name, catName);
+  final r = (meta != null && meta.rating > 0) ? meta.rating : fallbackRating;
+  final nets = normalizeText('$catName ${meta?.networks.join(' ') ?? ''}');
+  final stud = normalizeText(
+      '$catName ${meta?.studios.join(' ') ?? ''} ${normalizeText(name)}');
+  return Entry<T>(
+    item: item,
+    key: key,
+    name: name,
+    nameKey: normalizeText(name),
+    added: added,
+    year: (meta != null && meta.year > 0) ? meta.year : fallbackYear,
     rating: r,
     imdb: meta?.imdb ?? false,
     genres: meta?.genres ?? const [],
     cast: meta?.cast ?? const [],
     castNorm: meta?.castNorm ?? const {},
+    directors: meta?.directors ?? const [],
+    directorsNorm: {for (final d in meta?.directors ?? const <String>[]) normalizeText(d)},
+    platforms: _match(_platformRe, nets),
+    studios: _match(_studioRe, stud),
     dub: lang.dub,
     sub: lang.sub,
+    hidden: hidden,
   );
 }
 
-Entry<Series> seriesEntry(Series s, Meta? meta, String catName) {
-  final lang = languageFlags(s.name, catName);
-  final r = (meta != null && meta.rating > 0) ? meta.rating : s.rating;
-  return Entry<Series>(
-    item: s,
-    key: 'series:${s.id}',
-    name: s.name,
-    added: s.added,
-    year: (meta != null && meta.year > 0) ? meta.year : s.year,
-    rating: r,
-    imdb: meta?.imdb ?? false,
-    genres: meta?.genres ?? const [],
-    cast: meta?.cast ?? const [],
-    castNorm: meta?.castNorm ?? const {},
-    dub: lang.dub,
-    sub: lang.sub,
-  );
-}
+Entry<Movie> movieEntry(Movie m, Meta? meta, String catName) => _entry<Movie>(
+      item: m,
+      key: 'movie:${m.id}',
+      name: m.name,
+      added: m.added,
+      fallbackYear: m.year,
+      fallbackRating: m.rating,
+      meta: meta,
+      catName: catName,
+      hidden: isAdultCat(catName) || isEpisodeCat(catName),
+    );
+
+Entry<Series> seriesEntry(Series s, Meta? meta, String catName) =>
+    _entry<Series>(
+      item: s,
+      key: 'series:${s.id}',
+      name: s.name,
+      added: s.added,
+      fallbackYear: s.year,
+      fallbackRating: s.rating,
+      meta: meta,
+      catName: catName,
+      hidden: isAdultCat(catName),
+    );
 
 class FilterResult<T> {
   /// Seçili oyuncuların hepsinin birlikte oynadığı yapımlar (2+ oyuncu seçiliyse).
@@ -155,10 +266,14 @@ class FilterResult<T> {
 }
 
 bool _passes<T>(Entry<T> e, MediaFilter f) {
+  if (e.hidden) return false;
   if (f.ratingActive) {
     if (e.rating <= 0 || e.rating < f.minRating || e.rating > f.maxRating) {
       return false;
     }
+  }
+  if (f.yearActive) {
+    if (e.year <= 0 || e.year < f.yearMin || e.year > f.yearMax) return false;
   }
   for (final g in f.genres) {
     if (!e.genres.contains(g)) return false;
@@ -166,10 +281,20 @@ bool _passes<T>(Entry<T> e, MediaFilter f) {
   if (f.dub || f.sub) {
     if (!((f.dub && e.dub) || (f.sub && e.sub))) return false;
   }
+  if (f.platforms.isNotEmpty && !f.platforms.any(e.platforms.contains)) {
+    return false;
+  }
+  if (f.studios.isNotEmpty && !f.studios.any(e.studios.contains)) {
+    return false;
+  }
+  if (f.directors.isNotEmpty &&
+      !f.directors.any((d) => e.directorsNorm.contains(normalizeText(d)))) {
+    return false;
+  }
   return true;
 }
 
-List<Entry<T>> _sorted<T>(List<Entry<T>> l, SortMode s) {
+List<Entry<T>> sortEntries<T>(List<Entry<T>> l, SortMode s) {
   if (s == SortMode.none) return l;
   final out = List<Entry<T>>.of(l);
   // Bilgisi olmayanlar (0) her zaman sona gider.
@@ -190,29 +315,30 @@ List<Entry<T>> _sorted<T>(List<Entry<T>> l, SortMode s) {
     case SortMode.addedDesc:
       out.sort((a, b) => known(a.added, b.added, false));
     case SortMode.nameAsc:
-      out.sort((a, b) => normalizeText(a.name).compareTo(normalizeText(b.name)));
+      out.sort((a, b) => a.nameKey.compareTo(b.nameKey));
     case SortMode.none:
       break;
   }
   return out;
 }
 
-FilterResult<T> applyFilter<T>(List<Entry<T>> base, MediaFilter f) {
-  var list = base.where((e) => _passes(e, f)).toList();
+FilterResult<T> applyFilter<T>(
+    List<Entry<T>> base, MediaFilter f, SortMode sort) {
+  var list = f.active ? base.where((e) => _passes(e, f)).toList() : base;
   if (f.actors.isEmpty) {
-    return FilterResult<T>(const [], _sorted(list, f.sort), false);
+    return FilterResult<T>(const [], sortEntries(list, sort), false);
   }
   final names = f.actors.map(normalizeText).toList();
   bool hasAll(Entry<T> e) => names.every((n) => e.castNorm.contains(n));
   bool hasAny(Entry<T> e) => names.any((n) => e.castNorm.contains(n));
   if (names.length == 1) {
     list = list.where(hasAny).toList();
-    return FilterResult<T>(const [], _sorted(list, f.sort), false);
+    return FilterResult<T>(const [], sortEntries(list, sort), false);
   }
   final together = list.where(hasAll).toList();
   final rest = list.where((e) => hasAny(e) && !hasAll(e)).toList();
-  return FilterResult<T>(
-      _sorted(together, f.sort), _sorted(rest, f.sort), together.isEmpty);
+  return FilterResult<T>(sortEntries(together, sort), sortEntries(rest, sort),
+      together.isEmpty);
 }
 
 /// Oyuncu adı önerileri için: ad -> kaç yapımda geçtiği.
@@ -227,6 +353,7 @@ List<ActorCount> buildActorIndex<T>(List<Entry<T>> entries) {
   final names = <String, String>{};
   final counts = <String, int>{};
   for (final e in entries) {
+    if (e.hidden) continue;
     for (final n in e.cast) {
       final k = normalizeText(n);
       names.putIfAbsent(k, () => n);
@@ -243,6 +370,7 @@ List<ActorCount> buildActorIndex<T>(List<Entry<T>> entries) {
 List<String> buildGenreList<T>(List<Entry<T>> entries) {
   final counts = <String, int>{};
   for (final e in entries) {
+    if (e.hidden) continue;
     for (final g in e.genres) {
       counts[g] = (counts[g] ?? 0) + 1;
     }
@@ -250,4 +378,21 @@ List<String> buildGenreList<T>(List<Entry<T>> entries) {
   final keys = counts.keys.toList()
     ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
   return keys;
+}
+
+/// Yönetmen önerileri: ad -> kaç yapımda geçtiği.
+List<ActorCount> buildDirectorIndex<T>(List<Entry<T>> entries) {
+  final names = <String, String>{};
+  final counts = <String, int>{};
+  for (final e in entries) {
+    if (e.hidden) continue;
+    for (final n in e.directors) {
+      final k = normalizeText(n);
+      names.putIfAbsent(k, () => n);
+      counts[k] = (counts[k] ?? 0) + 1;
+    }
+  }
+  return [
+    for (final k in counts.keys) ActorCount(names[k]!, k, counts[k]!),
+  ]..sort((a, b) => b.count.compareTo(a.count));
 }

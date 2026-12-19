@@ -1,10 +1,12 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const _placeholderColor = Color(0xFF2A2A2A);
+const _placeholderColor = Color(0xFF14224A);
 
 Widget _placeholder() => Container(
       color: _placeholderColor,
@@ -46,8 +48,11 @@ class FavStar extends StatelessWidget {
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(4),
-        decoration:
-            const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+        decoration: const BoxDecoration(
+          color: Color(0x990A1634),
+          shape: BoxShape.circle,
+          border: Border.fromBorderSide(BorderSide(color: Color(0x44FFFFFF))),
+        ),
         child: Icon(
           fav ? Icons.star : Icons.star_border,
           size: size,
@@ -165,7 +170,25 @@ class MediaCard extends StatelessWidget {
             Expanded(
               child: Stack(
                 fit: StackFit.expand,
+                clipBehavior: Clip.none,
                 children: [
+                  if (image.isNotEmpty)
+                    Positioned(
+                      left: -6,
+                      right: -6,
+                      top: 2,
+                      bottom: -14,
+                      child: IgnorePointer(
+                        child: ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                              sigmaX: 16, sigmaY: 16, tileMode: TileMode.decal),
+                          child: Opacity(
+                            opacity: 0.6,
+                            child: netImage(image, cacheWidth: 60),
+                          ),
+                        ),
+                      ),
+                    ),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(12),
                     child: netImage(image),
@@ -194,7 +217,7 @@ class MediaCard extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: Colors.black87,
+                          color: const Color(0xCC0A1634),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(badge!,

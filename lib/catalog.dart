@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'meta.dart';
 import 'store.dart';
 import 'xtream.dart';
 
@@ -97,6 +98,7 @@ class Catalog extends ChangeNotifier {
     movieById = {for (final m in movies) m.id: m};
     seriesById = {for (final s in series) s.id: s};
     _latest = null;
+    _weekly = null;
   }
 
   Future<void> _fetchLive() async {
@@ -171,11 +173,47 @@ class Catalog extends ChangeNotifier {
   // ---- Son eklenen filmler ----
 
   List<Movie>? _latest;
+  List<Movie>? _weekly;
 
+  Set<String> _catIds(bool Function(String) test) =>
+      {for (final c in movieCats) if (test(c.name)) c.id};
+
+  /// Gerçek filmler: yetişkin ve dizi bölümü kategorileri hariç.
   List<Movie> latestMovies() {
-    return _latest ??= (movies.toList()
+    if (_latest != null) return _latest!;
+    if (movieCats.isEmpty) return const [];
+    final skip = _catIds((n) => isAdultCat(n) || isEpisodeCat(n));
+    return _latest = (movies.where((m) => !skip.contains(m.categoryId)).toList()
           ..sort((a, b) => b.added.compareTo(a.added)))
         .take(10)
         .toList();
   }
+
+  /// Sunucuda "film" olarak duran haftalık dizi bölümleri (TR/DIZI ~ PAZARTESI gibi).
+  /// Favori dizi adlarından biri geçenler öne alınır.
+  List<Movie> weeklyEpisodes(Set<int> favSeriesIds) {
+    if (movieCats.isEmpty) return const [];
+    final ep = _catIds(isEpisodeCat);
+    _weekly ??= (movies.where((m) => ep.contains(m.categoryId)).toList()
+      ..sort((a, b) => b.added.compareTo(a.added)));
+    final all = _weekly!;
+    final names = [
+      for (final id in favSeriesIds)
+        if (seriesById[id] != null)
+          normalizeText(cleanSeriesName(seriesById[id]!.name)),
+    ].where((n) => n.length > 2).toList();
+    if (names.isEmpty) return all.take(10).toList();
+    return all
+        .where((m) => names.any((n) => m.search.contains(n)))
+        .take(10)
+        .toList();
+  }
+
+  void resetDerived() {
+    _latest = null;
+    _weekly = null;
+  }
+
+  static String cleanSeriesName(String n) =>
+      n.replaceAll(RegExp(r'\s*[\(\[][^\)\]]*[\)\]]'), '').trim();
 }
