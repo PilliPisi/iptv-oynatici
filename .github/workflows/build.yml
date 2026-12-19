@@ -55,6 +55,8 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -66,7 +68,10 @@ jobs:
         run: bash tools/prepare.sh windows
       - run: flutter pub get
       - name: Windows uygulamasını derle
-        run: flutter build windows --release
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then CH=win; else CH=wintest; fi
+          flutter build windows --release --dart-define=BUILD_NUMBER=${{ github.run_number }} --dart-define=WIN_CHANNEL=$CH
       - name: Zip yap
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath IPTV-Windows.zip
@@ -74,6 +79,18 @@ jobs:
         with:
           name: Windows
           path: IPTV-Windows.zip
+      - name: Güncelleme olarak yayınla
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            gh release create "win-${{ github.run_number }}" IPTV-Windows.zip \
+              --title "Windows ${{ github.run_number }}" --notes "Otomatik derleme" --latest=false --target "$GITHUB_SHA"
+          else
+            gh release create "wintest-${{ github.run_number }}" IPTV-Windows.zip \
+              --title "Windows deneme ${{ github.run_number }}" --notes "Deneme sürümü" --latest=false --prerelease --target "$GITHUB_SHA"
+          fi
 
   macos:
     name: Mac

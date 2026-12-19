@@ -10,6 +10,10 @@ import 'package:path_provider/path_provider.dart';
 /// Derleme numarası; GitHub'daki derleme sırasında yazılır (yerelde 0).
 const int kBuild = int.fromEnvironment('BUILD_NUMBER', defaultValue: 0);
 
+/// Windows güncelleme kanalı: 'win' (ana sürüm) ya da 'wintest' (deneme).
+const String kWinChannel =
+    String.fromEnvironment('WIN_CHANNEL', defaultValue: 'win');
+
 const _api =
     'https://api.github.com/repos/PilliPisi/iptv-oynatici/releases/latest';
 
@@ -29,8 +33,8 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
     }
   }
 
-  if (!Platform.isAndroid) {
-    say('Otomatik güncelleme şimdilik yalnızca Android\'de var.');
+  if (!Platform.isAndroid && !Platform.isWindows) {
+    say('Otomatik güncelleme şimdilik yalnızca Android ve Windows\'ta var.');
     return;
   }
   if (kBuild == 0) {
@@ -42,8 +46,36 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
     int n = 0;
     String? url;
     final abi = _abi();
+    if (Platform.isWindows) {
+      try {
+        final r = await http
+            .get(
+                Uri.parse(
+                    'https://api.github.com/repos/PilliPisi/iptv-oynatici/releases?per_page=40'),
+                headers: {'Accept': 'application/vnd.github+json'})
+            .timeout(const Duration(seconds: 25));
+        if (r.statusCode == 200) {
+          for (final rel in (jsonDecode(r.body) as List)) {
+            final tag = (rel['tag_name'] as String? ?? '');
+            if (!tag.startsWith('$kWinChannel-')) continue;
+            final ver = int.tryParse(tag.substring(kWinChannel.length + 1)) ?? 0;
+            if (ver <= n) continue;
+            for (final a in (rel['assets'] as List? ?? const [])) {
+              if ((a['name'] as String? ?? '').endsWith('.zip')) {
+                n = ver;
+                url = a['browser_download_url'] as String?;
+              }
+            }
+          }
+        } else {
+          why = 'api ${r.statusCode}';
+        }
+      } catch (e) {
+        why = 'api ${e.runtimeType}';
+      }
+    }
     // 1) GitHub API; 2) olmazsa sürüm sayfasının yönlendirmesi (sınırı yok).
-    try {
+    if (!Platform.isWindows) try {
       final r = await http
           .get(Uri.parse(_api),
               headers: {'Accept': 'application/vnd.github+json'})
@@ -66,7 +98,7 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
     } catch (e) {
       why = 'api ${e.runtimeType}';
     }
-    if (n == 0) {
+    if (n == 0 && !Platform.isWindows) {
       final c = http.Client();
       try {
         final req = http.Request('GET',
@@ -156,10 +188,30 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     });
   }
 
+  /// Windows: uygulama kapanır, bir betik yeni dosyaları yerine koyup uygulamayı yeniden açar.
+  Future<void> _applyWindows(String zip) async {
+    final exe = Platform.resolvedExecutable;
+    final dir = File(exe).parent.path;
+    String q(String x) => x.replaceAll("'", "''");
+    final bat = File('${Directory.systemTemp.path}\\aybk_update.bat');
+    await bat.writeAsString('@echo off\r\n'
+        'ping 127.0.0.1 -n 4 >nul\r\n'
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command '
+        '"Expand-Archive -LiteralPath \'${q(zip)}\' -DestinationPath \'${q(dir)}\' -Force"\r\n'
+        'start "" "$exe"\r\n');
+    _set('Güncelleme kuruluyor. Uygulama kapanıp yeniden açılacak…',
+        done: true);
+    await Process.start('cmd.exe', ['/c', bat.path],
+        mode: ProcessStartMode.detached);
+    await Future.delayed(const Duration(milliseconds: 800));
+    exit(0);
+  }
+
   Future<void> _run() async {
     try {
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/aybk-guncelleme.apk');
+      final file = File(
+          '${dir.path}/${Platform.isWindows ? 'aybk-guncelleme.zip' : 'aybk-guncelleme.apk'}');
       if (await file.exists()) await file.delete();
       final client = http.Client();
       try {
@@ -183,6 +235,10 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         await sink.close();
       } finally {
         client.close();
+      }
+      if (Platform.isWindows) {
+        await _applyWindows(file.path);
+        return;
       }
       _set('Kurulum hazırlanıyor…');
       final r = await _ch.invokeMethod<String>('install', file.path);
