@@ -337,7 +337,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_aiNote == 'AI Altyazı açılıyor…') setState(() => _aiNote = '');
   }
 
-  Future<void> _openPanel() async {
+  Future<void> _openPanel([String page = 'main']) async {
     _hideControlsTimer?.cancel();
     await showGeneralDialog<void>(
       context: context,
@@ -350,7 +350,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           padding: const EdgeInsets.fromLTRB(16, 16, 20, 84),
           child: Material(
             color: Colors.transparent,
-            child: _SettingsMenu(state: this),
+            child: _SettingsMenu(state: this, start: page),
           ),
         ),
       ),
@@ -967,6 +967,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       {String? tooltip,
       double size = 22,
       bool autofocus = false,
+      bool selected = false,
       bool bare = false}) {
     final w = Padding(
       padding: EdgeInsets.symmetric(horizontal: bare ? 0 : 3),
@@ -977,25 +978,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onTap();
           _scheduleHide();
         },
-        builder: (_, __) => Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: bare ? Colors.transparent : _pillColor,
-          ),
-          child: Icon(icon, size: size, color: Colors.white),
-        ),
+        builder: (_, __) => bare
+            ? Padding(
+                padding: const EdgeInsets.all(10),
+                child: Icon(icon, size: size, color: Colors.white),
+              )
+            : GlassBox(
+                radius: BorderRadius.circular(30),
+                blur: 14,
+                selected: selected,
+                padding: const EdgeInsets.all(10),
+                child: Icon(icon, size: size, color: Colors.white),
+              ),
       ),
     );
     return tooltip == null ? w : Tooltip(message: tooltip, child: w);
   }
 
-  Widget _pill(List<Widget> children, {EdgeInsets? pad}) => Container(
+  Widget _pill(List<Widget> children, {EdgeInsets? pad}) => GlassBox(
+        radius: BorderRadius.circular(30),
+        blur: 14,
         padding: pad ?? const EdgeInsets.symmetric(horizontal: 4),
-        decoration: BoxDecoration(
-          color: _pillColor,
-          borderRadius: BorderRadius.circular(30),
-        ),
         child: Row(mainAxisSize: MainAxisSize.min, children: children),
       );
 
@@ -1054,11 +1057,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget _volumeControl() => MouseRegion(
         onEnter: (_) => setState(() => _volHover = true),
         onExit: (_) => setState(() => _volHover = false),
-        child: Container(
-          decoration: BoxDecoration(
-            color: _pillColor,
-            borderRadius: BorderRadius.circular(30),
-          ),
+        child: GlassBox(
+          radius: BorderRadius.circular(30),
+          blur: 14,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1106,10 +1107,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
 
   Widget _bottomBar(bool vod) {
+    final multi = widget.count > 1;
+    final series = multi && _item.kind == PlayKind.episode;
+    final prevNext = multi && (vod ? series : true);
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
       child: Row(
         children: [
+          if (prevNext)
+            _circle(Icons.skip_previous, () => _open(_index - 1),
+                size: 26,
+                tooltip: _item.isLive ? 'Önceki kanal' : 'Önceki bölüm (Shift+P)'),
           StreamBuilder<bool>(
             stream: _player.stream.playing,
             initialData: _player.state.playing,
@@ -1121,9 +1129,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
               tooltip: 'Oynat / Duraklat (K)',
             ),
           ),
-          if (widget.count > 1)
+          if (prevNext)
             _circle(Icons.skip_next, () => _open(_index + 1),
-                size: 26, tooltip: 'Sonraki (Shift+N)'),
+                size: 26,
+                tooltip: _item.isLive ? 'Sonraki kanal' : 'Sonraki bölüm (Shift+N)'),
           if (!_mobile) ...[
             const SizedBox(width: 3),
             _volumeControl(),
@@ -1137,91 +1146,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ])
           else
-            Container(
+            GlassBox(
+              radius: BorderRadius.circular(20),
+              selected: true,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: kAccent,
-                borderRadius: BorderRadius.circular(20),
-              ),
               child: const Text('● CANLI',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
             ),
           const Spacer(),
+          if (vod) ...[
+            _circle(Icons.subtitles_outlined, () => _openPanel('subs'),
+                tooltip: 'Altyazı ve ses (C)', size: 24, selected: _subsOn),
+            _circle(Icons.speed, () => _openPanel('speed'),
+                tooltip: 'Çalma hızı (Shift + < >)',
+                size: 24,
+                selected: _rate != 1.0),
+          ],
           StreamBuilder<int?>(
             stream: _player.stream.height,
             initialData: _player.state.height,
             builder: (_, snap) {
               final h = snap.data;
-              final w = _player.state.width;
-              return Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: Text(
-                  (h == null || w == null) ? '' : '$w×$h',
-                  style: const TextStyle(fontSize: 13, color: Colors.white70),
+              return Tooltip(
+                message: 'Kalite',
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Pressable(
+                    radius: BorderRadius.circular(30),
+                    onTap: () {
+                      _openPanel('quality');
+                      _scheduleHide();
+                    },
+                    builder: (_, __) => GlassBox(
+                      radius: BorderRadius.circular(30),
+                      blur: 14,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.tune, size: 20),
+                        const SizedBox(width: 6),
+                        Text(h == null ? 'Kalite' : '${h}p',
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w700)),
+                      ]),
+                    ),
+                  ),
                 ),
               );
             },
           ),
-          _pill([
-            if (widget.count > 1 && vod)
-              Tooltip(
-                message: 'Otomatik oynat',
-                child: Pressable(
-                  radius: BorderRadius.circular(30),
-                  onTap: () {
-                    setState(() => _autoNext = !_autoNext);
-                    _scheduleHide();
-                  },
-                  builder: (_, __) => Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                    child: Container(
-                      width: 36,
-                      height: 18,
-                      padding: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        color: _autoNext ? Colors.white : Colors.white38,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Align(
-                        alignment: _autoNext
-                            ? Alignment.centerRight
-                            : Alignment.centerLeft,
-                        child: Container(
-                          width: 14,
-                          height: 14,
-                          decoration: const BoxDecoration(
-                              color: Colors.black, shape: BoxShape.circle),
-                          child: const Icon(Icons.play_arrow,
-                              size: 10, color: Colors.white),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            Stack(
-              alignment: Alignment.bottomCenter,
-              children: [
-                _circle(Icons.subtitles_outlined, () => _toggleSubs(),
-                    tooltip: 'Altyazı (C)', size: 24, bare: true),
-                if (_subsOn)
-                  Positioned(
-                    bottom: 6,
-                    child: Container(width: 22, height: 3, color: Colors.redAccent),
-                  ),
-              ],
+          if (_desktop)
+            _circle(
+              _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+              _toggleFullscreen,
+              tooltip: 'Tam ekran (F)',
+              size: 28,
             ),
-            _circle(Icons.settings_outlined, _openPanel,
-                tooltip: 'Ayarlar', size: 24, bare: true),
-            if (_desktop)
-              _circle(
-                _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                _toggleFullscreen,
-                tooltip: 'Tam ekran (F)',
-                size: 28,
-                bare: true,
-              ),
-          ]),
         ],
       ),
     );
@@ -1436,11 +1416,11 @@ class _SeekBarState extends State<_SeekBar> {
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
         trackHeight: 4,
-        activeTrackColor: const Color(0xFFFF0033),
+        activeTrackColor: kAccent,
         inactiveTrackColor: Colors.white24,
         secondaryActiveTrackColor: Colors.white54,
-        thumbColor: const Color(0xFFFF0033),
-        overlayColor: const Color(0x33FF0033),
+        thumbColor: kLight,
+        overlayColor: kLight.withOpacity(0.2),
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
         trackShape: const RectangularSliderTrackShape(),
       ),
@@ -1467,14 +1447,15 @@ class _SeekBarState extends State<_SeekBar> {
 /// YouTube tarzı ayarlar menüsü: ana liste ve alt sayfalar.
 class _SettingsMenu extends StatefulWidget {
   final _PlayerScreenState state;
-  const _SettingsMenu({required this.state});
+  final String start;
+  const _SettingsMenu({required this.state, this.start = 'main'});
 
   @override
   State<_SettingsMenu> createState() => _SettingsMenuState();
 }
 
 class _SettingsMenuState extends State<_SettingsMenu> {
-  String _page = 'main';
+  late String _page = widget.start;
   _PlayerScreenState get p => widget.state;
 
   void _refresh() {
@@ -1538,7 +1519,13 @@ class _SettingsMenuState extends State<_SettingsMenu> {
   Widget _head(String title) => Pressable(
         radius: BorderRadius.circular(10),
         autofocus: true,
-        onTap: () => setState(() => _page = 'main'),
+        onTap: () {
+          if (widget.start == 'main') {
+            setState(() => _page = 'main');
+          } else {
+            Navigator.of(context).pop();
+          }
+        },
         builder: (_, __) => Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(children: [
@@ -1631,6 +1618,30 @@ class _SettingsMenuState extends State<_SettingsMenu> {
               child: Text('Bu yayında altyazı parçası yok.',
                   style: TextStyle(color: Colors.white60, fontSize: 13)),
             ),
+          _row(Icons.auto_awesome, 'AI Altyazı (İngilizce → Türkçe)',
+              toggle: p._aiOn, onTap: () {
+            p._toggleAi();
+            _refresh();
+          }),
+          if (p._aiNote.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(60, 0, 18, 8),
+              child: Text(p._aiNote,
+                  style: const TextStyle(color: Colors.amber, fontSize: 12)),
+            ),
+          if (audio.length > 1) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 10, 18, 2),
+              child: Text('Ses',
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w700, color: kLight)),
+            ),
+            for (final a in audio)
+              _opt(trackLabel(a.title, a.language, a.id), curA == a.id, () {
+                p._player.setAudioTrack(a);
+                _refresh();
+              }),
+          ],
         ];
       case 'audio':
         kids = [
@@ -1644,6 +1655,13 @@ class _SettingsMenuState extends State<_SettingsMenu> {
       case 'quality':
         kids = [
           _head('Kalite'),
+          if (vids.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 6, 18, 12),
+              child: Text(
+                  'Bu yayın tek kalite sunuyor${h != null ? ' (${h}p)' : ''}.',
+                  style: const TextStyle(color: Colors.white70, fontSize: 14)),
+            ),
           _opt('Otomatik', p._track.video.id == 'auto', () {
             p._player.setVideoTrack(VideoTrack.auto());
             _refresh();
@@ -1723,7 +1741,12 @@ class _SettingsMenuState extends State<_SettingsMenu> {
       constraints:
           BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
       decoration: BoxDecoration(
-        color: const Color(0xF2282828),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xF20E2A66), Color(0xF2081230)],
+        ),
+        border: Border.all(color: const Color(0x66BFE3FF)),
         borderRadius: BorderRadius.circular(16),
       ),
       child: ClipRRect(
