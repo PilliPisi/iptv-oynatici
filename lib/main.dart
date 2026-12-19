@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'intro.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'store.dart';
@@ -13,13 +14,31 @@ Future<void> main() async {
   runApp(App(store: store));
 }
 
-class App extends StatelessWidget {
+class App extends StatefulWidget {
   final Store store;
   const App({super.key, required this.store});
 
   @override
+  State<App> createState() => _AppState();
+}
+
+class _AppState extends State<App> {
+  bool _intro = true;
+  Store get store => widget.store;
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      builder: (context, child) => Stack(
+        fit: StackFit.expand,
+        children: [
+          child ?? const SizedBox.shrink(),
+          if (_intro)
+            IntroOverlay(onDone: () {
+              if (mounted) setState(() => _intro = false);
+            }),
+        ],
+      ),
       title: 'IPTV Oynatıcı',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
