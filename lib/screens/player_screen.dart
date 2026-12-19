@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -956,10 +957,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                   if (vod)
-                    _circle(Icons.replay_10, () => _seekKey(false),
+                    _circle(Icons.replay_10, () => _moveSeek(false, 10),
                         size: 28, tooltip: '10 sn geri'),
                   if (vod)
-                    _circle(Icons.forward_10, () => _seekKey(true),
+                    _circle(Icons.forward_10, () => _moveSeek(true, 10),
                         size: 28, tooltip: '10 sn ileri'),
                   _circle(Icons.skip_next, () => _open(_index + 1),
                       size: 30, tooltip: 'Sonraki'),
