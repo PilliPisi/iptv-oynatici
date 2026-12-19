@@ -968,7 +968,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       double size = 22,
       bool autofocus = false,
       bool selected = false,
-      bool bare = false}) {
+      bool bare = false,
+      String? label,
+      bool labelFirst = false}) {
+    final iconW = Icon(icon, size: size, color: Colors.white);
+    final txt = label == null
+        ? null
+        : Text(label,
+            style: const TextStyle(
+                color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600));
     final w = Padding(
       padding: EdgeInsets.symmetric(horizontal: bare ? 0 : 3),
       child: Pressable(
@@ -987,8 +995,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 radius: BorderRadius.circular(30),
                 blur: 14,
                 selected: selected,
-                padding: const EdgeInsets.all(10),
-                child: Icon(icon, size: size, color: Colors.white),
+                padding: label == null
+                    ? const EdgeInsets.all(10)
+                    : const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                child: label == null
+                    ? iconW
+                    : Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (!labelFirst) iconW,
+                        if (!labelFirst) const SizedBox(width: 8),
+                        txt!,
+                        if (labelFirst) const SizedBox(width: 8),
+                        if (labelFirst) iconW,
+                      ]),
               ),
       ),
     );
@@ -1116,7 +1134,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         children: [
           if (prevNext)
             _circle(Icons.skip_previous, () => _open(_index - 1),
-                size: 26,
+                size: 24,
+                label: _item.isLive ? 'Önceki Kanal' : 'Önceki Bölüm',
                 tooltip: _item.isLive ? 'Önceki kanal' : 'Önceki bölüm (Shift+P)'),
           StreamBuilder<bool>(
             stream: _player.stream.playing,
@@ -1131,7 +1150,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
           if (prevNext)
             _circle(Icons.skip_next, () => _open(_index + 1),
-                size: 26,
+                size: 24,
+                label: _item.isLive ? 'Sonraki Kanal' : 'Sonraki Bölüm',
+                labelFirst: true,
                 tooltip: _item.isLive ? 'Sonraki kanal' : 'Sonraki bölüm (Shift+N)'),
           if (!_mobile) ...[
             const SizedBox(width: 3),
