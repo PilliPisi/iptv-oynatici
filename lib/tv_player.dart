@@ -12,6 +12,10 @@ import 'xtream.dart';
 
 const _ch = MethodChannel('aybk/player');
 
+/// TV'de de uygulamanın kendi oynatıcısı (Windows ile aynı arayüz) kullanılır.
+/// Eski Android yerel oynatıcıya dönmek için true yapın.
+const bool kTvNativePlayer = false;
+
 /// Oynatmayı başlatır: TV'de Android'in kendi oynatıcısı, diğerlerinde uygulamanın oynatıcısı.
 Future<void> startPlayback(
   BuildContext context, {
@@ -21,7 +25,7 @@ Future<void> startPlayback(
   required PlayItem Function(int) itemAt,
   required int index,
 }) async {
-  if (kTv && Platform.isAndroid) {
+  if (kTvNativePlayer && kTv && Platform.isAndroid) {
     try {
       await _playOnTv(store, count, itemAt, index);
       return;
