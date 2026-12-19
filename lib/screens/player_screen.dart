@@ -108,7 +108,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         });
       } else {
         _markDone();
-        if (_index + 1 < widget.count) _open(_index + 1);
+        if (_autoNext && _index + 1 < widget.count) _open(_index + 1);
       }
     }));
     _subs.add(_player.stream.position.listen((p) {
@@ -350,9 +350,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           padding: const EdgeInsets.fromLTRB(16, 16, 20, 84),
           child: Material(
             color: Colors.transparent,
-            child: StatefulBuilder(
-              builder: (ctx, setPanel) => _panel(ctx, setPanel),
-            ),
+            child: _SettingsMenu(state: this),
           ),
         ),
       ),
@@ -537,6 +535,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _hint('${fwd ? '▶▶' : '◀◀'} ${sec.round()} sn');
     }
 
+    if (down && k == LogicalKeyboardKey.keyC) {
+      _toggleSubs();
+      return KeyEventResult.handled;
+    }
+    if (down && shift && k == LogicalKeyboardKey.keyN) {
+      _open(_index + 1);
+      return KeyEventResult.handled;
+    }
+    if (down && shift && k == LogicalKeyboardKey.keyP) {
+      _open(_index - 1);
+      return KeyEventResult.handled;
+    }
     if (down && k == LogicalKeyboardKey.keyK) {
       _togglePlay();
       return KeyEventResult.handled;
@@ -763,6 +773,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _saveProgress();
     _seekHintTimer?.cancel();
     _commitTimer?.cancel();
+    _sleepTimer?.cancel();
     _seekFocus.dispose();
     _scrub.dispose();
     _hideControlsTimer?.cancel();
@@ -950,10 +961,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       );
 
+  static const _pillColor = Color(0x99606060);
+
   Widget _circle(IconData icon, VoidCallback onTap,
-      {String? tooltip, double size = 22, bool autofocus = false}) {
+      {String? tooltip,
+      double size = 22,
+      bool autofocus = false,
+      bool bare = false}) {
     final w = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3),
+      padding: EdgeInsets.symmetric(horizontal: bare ? 0 : 3),
       child: Pressable(
         autofocus: autofocus,
         radius: BorderRadius.circular(30),
@@ -961,15 +977,254 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onTap();
           _scheduleHide();
         },
-        builder: (_, __) => GlassBox(
-          radius: BorderRadius.circular(30),
-          blur: 12,
-          padding: const EdgeInsets.all(8),
+        builder: (_, __) => Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: bare ? Colors.transparent : _pillColor,
+          ),
           child: Icon(icon, size: size, color: Colors.white),
         ),
       ),
     );
     return tooltip == null ? w : Tooltip(message: tooltip, child: w);
+  }
+
+  Widget _pill(List<Widget> children, {EdgeInsets? pad}) => Container(
+        padding: pad ?? const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: _pillColor,
+          borderRadius: BorderRadius.circular(30),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: children),
+      );
+
+  bool _volHover = false;
+  bool _autoNext = true;
+  bool _normalize = false;
+  Timer? _sleepTimer;
+  String _sleepLabel = 'Kapalı';
+
+  bool get _subsOn => _aiOn || _track.subtitle.id != 'no' && _track.subtitle.id != 'auto';
+
+  void _toggleSubs() {
+    if (_subsOn) {
+      _player.setSubtitleTrack(SubtitleTrack.no());
+      if (_aiOn) {
+        setState(() {
+          _aiOn = false;
+          _aiText = '';
+        });
+      }
+      _hint('Altyazı kapalı');
+      return;
+    }
+    final subs = _subTracks;
+    if (subs.isEmpty) {
+      _hint('Bu yayında altyazı yok');
+      return;
+    }
+    final tr = subs.where((t) {
+      final l = (t.language ?? '').toLowerCase();
+      final ti = (t.title ?? '').toLowerCase();
+      return l == 'tr' || l == 'tur' || ti.contains('türk') || ti.contains('turk');
+    });
+    _player.setSubtitleTrack(tr.isNotEmpty ? tr.first : subs.first);
+    _hint('Altyazı açık');
+  }
+
+  void _setSleep(String label, Duration? d) {
+    _sleepTimer?.cancel();
+    setState(() => _sleepLabel = label);
+    if (d == null) return;
+    _sleepTimer = Timer(d, () {
+      _player.pause();
+      _hint('Uyku modu: duraklatıldı');
+      if (mounted) setState(() => _sleepLabel = 'Kapalı');
+    });
+  }
+
+  Future<void> _setNormalize(bool on) async {
+    _normalize = on;
+    try {
+      await (_player.platform as dynamic).setProperty('af', on ? 'dynaudnorm' : '');
+    } catch (_) {}
+  }
+
+  Widget _volumeControl() => MouseRegion(
+        onEnter: (_) => setState(() => _volHover = true),
+        onExit: (_) => setState(() => _volHover = false),
+        child: Container(
+          decoration: BoxDecoration(
+            color: _pillColor,
+            borderRadius: BorderRadius.circular(30),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _circle(
+                _volume <= 0
+                    ? Icons.volume_off
+                    : _volume < 50
+                        ? Icons.volume_down
+                        : Icons.volume_up,
+                _toggleMute,
+                tooltip: 'Sessiz (M)',
+                size: 26,
+                bare: true,
+              ),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                width: _volHover ? 100 : 0,
+                child: _volHover
+                    ? SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 3,
+                          thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 6),
+                          activeTrackColor: Colors.white,
+                          inactiveTrackColor: Colors.white30,
+                          thumbColor: Colors.white,
+                        ),
+                        child: Slider(
+                          value: _volume,
+                          min: 0,
+                          max: 100,
+                          onChanged: (v) {
+                            _setVolume(v);
+                            _scheduleHide();
+                          },
+                          onChangeEnd: (v) => widget.store.saveVolume(v),
+                        ),
+                      )
+                    : null,
+              ),
+              if (_volHover) const SizedBox(width: 8),
+            ],
+          ),
+        ),
+      );
+
+  Widget _bottomBar(bool vod) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+      child: Row(
+        children: [
+          StreamBuilder<bool>(
+            stream: _player.stream.playing,
+            initialData: _player.state.playing,
+            builder: (_, snap) => _circle(
+              (snap.data ?? false) ? Icons.pause : Icons.play_arrow,
+              _player.playOrPause,
+              size: 28,
+              autofocus: !vod && !_desktop,
+              tooltip: 'Oynat / Duraklat (K)',
+            ),
+          ),
+          if (widget.count > 1)
+            _circle(Icons.skip_next, () => _open(_index + 1),
+                size: 26, tooltip: 'Sonraki (Shift+N)'),
+          if (!_mobile) ...[
+            const SizedBox(width: 3),
+            _volumeControl(),
+          ],
+          const SizedBox(width: 6),
+          if (vod)
+            _pill([
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: _TimeText(player: _player),
+              ),
+            ])
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: kAccent,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: const Text('● CANLI',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+            ),
+          const Spacer(),
+          StreamBuilder<int?>(
+            stream: _player.stream.height,
+            initialData: _player.state.height,
+            builder: (_, snap) {
+              final h = snap.data;
+              final w = _player.state.width;
+              return Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Text(
+                  (h == null || w == null) ? '' : '$w×$h',
+                  style: const TextStyle(fontSize: 13, color: Colors.white70),
+                ),
+              );
+            },
+          ),
+          _pill([
+            if (widget.count > 1 && vod)
+              Tooltip(
+                message: 'Otomatik oynat',
+                child: Pressable(
+                  radius: BorderRadius.circular(30),
+                  onTap: () {
+                    setState(() => _autoNext = !_autoNext);
+                    _scheduleHide();
+                  },
+                  builder: (_, __) => Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                    child: Container(
+                      width: 36,
+                      height: 18,
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        color: _autoNext ? Colors.white : Colors.white38,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Align(
+                        alignment: _autoNext
+                            ? Alignment.centerRight
+                            : Alignment.centerLeft,
+                        child: Container(
+                          width: 14,
+                          height: 14,
+                          decoration: const BoxDecoration(
+                              color: Colors.black, shape: BoxShape.circle),
+                          child: const Icon(Icons.play_arrow,
+                              size: 10, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                _circle(Icons.subtitles_outlined, () => _toggleSubs(),
+                    tooltip: 'Altyazı (C)', size: 24, bare: true),
+                if (_subsOn)
+                  Positioned(
+                    bottom: 6,
+                    child: Container(width: 22, height: 3, color: Colors.redAccent),
+                  ),
+              ],
+            ),
+            _circle(Icons.settings_outlined, _openPanel,
+                tooltip: 'Ayarlar', size: 24, bare: true),
+            if (_desktop)
+              _circle(
+                _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                _toggleFullscreen,
+                tooltip: 'Tam ekran (F)',
+                size: 28,
+                bare: true,
+              ),
+          ]),
+        ],
+      ),
+    );
   }
 
   Widget _controlsLayer() {
@@ -1060,132 +1315,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   }),
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
-              child: Row(
-                children: [
-                  StreamBuilder<bool>(
-                    stream: _player.stream.playing,
-                    initialData: _player.state.playing,
-                    builder: (_, snap) => _circle(
-                      (snap.data ?? false) ? Icons.pause : Icons.play_arrow,
-                      _player.playOrPause,
-                      size: 34,
-                      autofocus: !vod && !_desktop,
-                      tooltip: 'Oynat / Duraklat',
-                    ),
-                  ),
-                  if (vod)
-                    _circle(Icons.replay_10, () => _moveSeek(false, 10),
-                        size: 28, tooltip: '10 sn geri'),
-                  if (vod)
-                    _circle(Icons.forward_10, () => _moveSeek(true, 10),
-                        size: 28, tooltip: '10 sn ileri'),
-                  _circle(Icons.skip_next, () => _open(_index + 1),
-                      size: 30, tooltip: 'Sonraki'),
-                  if (!_mobile)
-                  _circle(
-                    _volume <= 0
-                        ? Icons.volume_off
-                        : _volume < 50
-                            ? Icons.volume_down
-                            : Icons.volume_up,
-                    _toggleMute,
-                    tooltip: 'Sesi kapat/aç',
-                    size: 26,
-                  ),
-                  if (!_mobile)
-                  SizedBox(
-                    width: 110,
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 3,
-                        thumbShape:
-                            const RoundSliderThumbShape(enabledThumbRadius: 6),
-                        activeTrackColor: Colors.white,
-                        inactiveTrackColor: Colors.white24,
-                        thumbColor: Colors.white,
-                      ),
-                      child: Slider(
-                        value: _volume,
-                        min: 0,
-                        max: 100,
-                        onChanged: (v) {
-                          _setVolume(v);
-                          _scheduleHide();
-                        },
-                        onChangeEnd: (v) => widget.store.saveVolume(v),
-                      ),
-                    ),
-                  ),
-                  if (vod) _TimeText(player: _player),
-                  if (!vod)
-                    Container(
-                      margin: const EdgeInsets.only(left: 8),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: kAccent,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text('● CANLI',
-                          style: TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w800)),
-                    ),
-                  const Spacer(),
-                  StreamBuilder<int?>(
-                    stream: _player.stream.height,
-                    initialData: _player.state.height,
-                    builder: (_, snap) {
-                      final h = snap.data;
-                      final w = _player.state.width;
-                      return Text(
-                        (h == null || w == null) ? '' : '$w×$h',
-                        style: const TextStyle(
-                            fontSize: 13, color: Colors.white70),
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 10),
-                  if (vod && _desktop)
-                    PopupMenuButton<double>(
-                      tooltip: 'Oynatma hızı (Shift + < >)',
-                      onSelected: _setRate,
-                      itemBuilder: (_) => [
-                        for (final r in const [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
-                          CheckedPopupMenuItem<double>(
-                              value: r, checked: r == _rate, child: Text('${r}x')),
-                      ],
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Text('${_rate}x',
-                            style: const TextStyle(
-                                fontSize: 14, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                  GlassButton(
-                    height: 34,
-                    icon: Icons.auto_awesome,
-                    label: 'AI Altyazı',
-                    selected: _aiOn,
-                    onTap: () {
-                      _toggleAi();
-                      _scheduleHide();
-                    },
-                  ),
-                  const SizedBox(width: 4),
-                  _circle(Icons.subtitles_outlined, _openPanel,
-                      tooltip: 'Ses ve altyazı', size: 26),
-                  if (_desktop)
-                    _circle(
-                      _fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                      _toggleFullscreen,
-                      tooltip: 'Tam ekran (F)',
-                      size: 30,
-                    ),
-                ],
-              ),
-            ),
+            _bottomBar(vod),
           ],
         ),
       ),
@@ -1306,11 +1436,11 @@ class _SeekBarState extends State<_SeekBar> {
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
         trackHeight: 4,
-        activeTrackColor: kAccent,
+        activeTrackColor: const Color(0xFFFF0033),
         inactiveTrackColor: Colors.white24,
         secondaryActiveTrackColor: Colors.white54,
-        thumbColor: kLight,
-        overlayColor: kLight.withOpacity(0.2),
+        thumbColor: const Color(0xFFFF0033),
+        overlayColor: const Color(0x33FF0033),
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
         trackShape: const RectangularSliderTrackShape(),
       ),
@@ -1328,6 +1458,281 @@ class _SeekBarState extends State<_SeekBar> {
           });
           widget.onInteract();
         },
+      ),
+    );
+  }
+}
+
+
+/// YouTube tarzı ayarlar menüsü: ana liste ve alt sayfalar.
+class _SettingsMenu extends StatefulWidget {
+  final _PlayerScreenState state;
+  const _SettingsMenu({required this.state});
+
+  @override
+  State<_SettingsMenu> createState() => _SettingsMenuState();
+}
+
+class _SettingsMenuState extends State<_SettingsMenu> {
+  String _page = 'main';
+  _PlayerScreenState get p => widget.state;
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  Widget _row(IconData icon, String label,
+      {String? value, bool? toggle, VoidCallback? onTap, bool dim = false}) {
+    return Pressable(
+      radius: BorderRadius.circular(10),
+      onTap: onTap ?? () {},
+      builder: (_, __) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        child: Row(
+          children: [
+            Icon(icon, size: 24, color: dim ? Colors.white38 : Colors.white),
+            const SizedBox(width: 18),
+            Expanded(
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 15,
+                      color: dim ? Colors.white54 : Colors.white)),
+            ),
+            if (value != null)
+              Flexible(
+                child: Text(value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, color: Colors.white70)),
+              ),
+            if (toggle != null)
+              Container(
+                width: 40,
+                height: 22,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: toggle ? Colors.white70 : Colors.white24,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Align(
+                  alignment:
+                      toggle ? Alignment.centerRight : Alignment.centerLeft,
+                  child: Container(
+                    width: 16,
+                    height: 16,
+                    decoration: const BoxDecoration(
+                        color: Colors.white, shape: BoxShape.circle),
+                  ),
+                ),
+              ),
+            if (onTap != null && value != null && !dim)
+              const Icon(Icons.chevron_right, size: 20, color: Colors.white70),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _head(String title) => Pressable(
+        radius: BorderRadius.circular(10),
+        autofocus: true,
+        onTap: () => setState(() => _page = 'main'),
+        builder: (_, __) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(children: [
+            const Icon(Icons.chevron_left, size: 24),
+            const SizedBox(width: 10),
+            Text(title,
+                style:
+                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      );
+
+  Widget _opt(String label, bool on, VoidCallback tap) => Pressable(
+        radius: BorderRadius.circular(10),
+        onTap: tap,
+        builder: (_, __) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+          child: Row(children: [
+            SizedBox(
+                width: 30,
+                child: on ? const Icon(Icons.check, size: 20) : null),
+            Expanded(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: on ? FontWeight.w700 : FontWeight.w400))),
+          ]),
+        ),
+      );
+
+  String _rateLabel(double r) =>
+      r == 1.0 ? 'Normal' : '${r == r.roundToDouble() ? r.toInt() : r}x';
+
+  @override
+  Widget build(BuildContext context) {
+    final vod = !p._item.isLive;
+    final audio = p._audioTracks;
+    final subs = p._subTracks;
+    final curA = p._track.audio.id;
+    final curS = p._track.subtitle.id;
+    final vids = [
+      for (final v in p._tracks.video)
+        if (v.id != 'auto' && v.id != 'no') v
+    ];
+    final h = p._player.state.height;
+    final qLabel = 'Otomatik${h != null ? ' (${h}p)' : ''}';
+
+    final List<Widget> kids;
+    switch (_page) {
+      case 'speed':
+        kids = [
+          _head('Çalma hızı'),
+          for (final r in const [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
+            _opt(_rateLabel(r), p._rate == r, () {
+              p._setRate(r);
+              _refresh();
+            }),
+        ];
+      case 'subs':
+        final off = curS == 'no' && !p._aiOn;
+        kids = [
+          _head('Altyazılar'),
+          _opt('Kapalı', off, () {
+            p._player.setSubtitleTrack(SubtitleTrack.no());
+            if (p._aiOn) {
+              p.setState(() {
+                p._aiOn = false;
+                p._aiText = '';
+              });
+            }
+            _refresh();
+          }),
+          for (final t in subs)
+            _opt(trackLabel(t.title, t.language, t.id),
+                curS == t.id && !p._aiOn, () {
+              if (p._aiOn) {
+                p.setState(() {
+                  p._aiOn = false;
+                  p._aiText = '';
+                });
+              }
+              p._player.setSubtitleTrack(t);
+              _refresh();
+            }),
+          if (subs.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 6, 18, 10),
+              child: Text('Bu yayında altyazı parçası yok.',
+                  style: TextStyle(color: Colors.white60, fontSize: 13)),
+            ),
+        ];
+      case 'audio':
+        kids = [
+          _head('Ses'),
+          for (final a in audio)
+            _opt(trackLabel(a.title, a.language, a.id), curA == a.id, () {
+              p._player.setAudioTrack(a);
+              _refresh();
+            }),
+        ];
+      case 'quality':
+        kids = [
+          _head('Kalite'),
+          _opt('Otomatik', p._track.video.id == 'auto', () {
+            p._player.setVideoTrack(VideoTrack.auto());
+            _refresh();
+          }),
+          for (final v in vids)
+            _opt(v.h != null ? '${v.h}p' : trackLabel(v.title, v.language, v.id),
+                p._track.video.id == v.id, () {
+              p._player.setVideoTrack(v);
+              _refresh();
+            }),
+        ];
+      case 'sleep':
+        kids = [
+          _head('Uyku modu zamanlayıcı'),
+          for (final o in const {
+            'Kapalı': null,
+            '15 dakika': Duration(minutes: 15),
+            '30 dakika': Duration(minutes: 30),
+            '45 dakika': Duration(minutes: 45),
+            '1 saat': Duration(hours: 1),
+          }.entries)
+            _opt(o.key, p._sleepLabel == o.key, () {
+              p._setSleep(o.key, o.value);
+              _refresh();
+            }),
+        ];
+      default:
+        final curSubLabel = p._aiOn
+            ? 'AI Altyazı'
+            : curS == 'no'
+                ? 'Kapalı'
+                : subs
+                    .where((t) => t.id == curS)
+                    .map((t) => trackLabel(t.title, t.language, t.id))
+                    .followedBy(['Açık'])
+                    .first;
+        kids = [
+          _row(Icons.graphic_eq, 'Sabit ses', toggle: p._normalize, onTap: () {
+            p._setNormalize(!p._normalize);
+            _refresh();
+          }),
+          _row(Icons.auto_awesome, 'AI Altyazı (İngilizce → Türkçe)',
+              toggle: p._aiOn, onTap: () {
+            p._toggleAi();
+            _refresh();
+          }),
+          if (p._aiNote.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(60, 0, 18, 8),
+              child: Text(p._aiNote,
+                  style: const TextStyle(color: Colors.amber, fontSize: 12)),
+            ),
+          _row(Icons.subtitles_outlined, 'Altyazılar',
+              value: curSubLabel, onTap: () => setState(() => _page = 'subs')),
+          if (audio.length > 1)
+            _row(Icons.volume_up_outlined, 'Ses',
+                value: audio
+                    .where((a) => a.id == curA)
+                    .map((a) => trackLabel(a.title, a.language, a.id))
+                    .followedBy(['Otomatik'])
+                    .first,
+                onTap: () => setState(() => _page = 'audio')),
+          _row(Icons.bedtime_outlined, 'Uyku modu zamanlayıcı',
+              value: p._sleepLabel, onTap: () => setState(() => _page = 'sleep')),
+          if (vod)
+            _row(Icons.speed, 'Çalma hızı',
+                value: _rateLabel(p._rate),
+                onTap: () => setState(() => _page = 'speed')),
+          _row(Icons.tune, 'Kalite',
+              value: qLabel,
+              dim: vids.isEmpty,
+              onTap: vids.isEmpty ? null : () => setState(() => _page = 'quality')),
+        ];
+    }
+    return Container(
+      width: 360,
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
+      decoration: BoxDecoration(
+        color: const Color(0xF2282828),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: kids,
+        ),
       ),
     );
   }
