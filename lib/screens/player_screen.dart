@@ -240,14 +240,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _scheduleHide();
     if (!_item.isLive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _controls && !_desktop) _seekFocus.requestFocus();
+        if (mounted && _controls && !_desktop && !kTv) _seekFocus.requestFocus();
       });
     }
   }
 
   void _scheduleHide() {
     _hideControlsTimer?.cancel();
-    _hideControlsTimer = Timer(Duration(seconds: _desktop ? 3 : 8), () {
+    _hideControlsTimer = Timer(Duration(seconds: _desktop ? 3 : (kTv ? 5 : 8)), () {
       // Duraklatılmışken menü açık kalır.
       if (mounted && !_player.state.playing) {
         _scheduleHide();
@@ -355,7 +355,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       ),
     );
-    if (mounted) _scheduleHide();
+    if (mounted) {
+      _root.requestFocus();
+      _scheduleHide();
+    }
   }
 
   Widget _panelTitle(String t) => Padding(
@@ -742,6 +745,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       return KeyEventResult.handled;
     }
+    if (kTv) {
+      final r = _tvKey(e);
+      if (r != KeyEventResult.ignored) return r;
+    }
     if (_desktop) {
       final r = _desktopKey(e);
       if (r != null) return r;
@@ -970,7 +977,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       bool selected = false,
       bool bare = false,
       String? label,
-      bool labelFirst = false}) {
+      bool labelFirst = false,
+      String? id,
+      int row = 2}) {
+    final tvf = kTv && id != null && _tvFocus == id;
+    if (kTv && id != null) {
+      _tvReg(row == 0 ? _tvTop : _tvBot, _TvBtn(id, () {
+        onTap();
+        _scheduleHide();
+      }));
+    }
     final iconW = Icon(icon, size: size, color: Colors.white);
     final txt = label == null
         ? null
@@ -994,7 +1010,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             : GlassBox(
                 radius: BorderRadius.circular(30),
                 blur: 14,
-                selected: selected,
+                selected: selected || tvf,
                 padding: label == null
                     ? const EdgeInsets.all(10)
                     : const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
@@ -1010,7 +1026,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
       ),
     );
-    return tooltip == null ? w : Tooltip(message: tooltip, child: w);
+    final out = tvf
+        ? Transform.scale(
+            scale: 1.1,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(32),
+                border: Border.all(color: Colors.white, width: 3),
+              ),
+              child: w,
+            ),
+          )
+        : w;
+    return tooltip == null ? out : Tooltip(message: tooltip, child: out);
   }
 
   Widget _pill(List<Widget> children, {EdgeInsets? pad}) => GlassBox(
@@ -1021,6 +1049,97 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
 
   bool _volHover = false;
+
+  // ---- TV kumanda modeli (YouTube TV / Android TV yönergesi) ----
+  String _tvFocus = 'play';
+  final List<_TvBtn> _tvTop = [];
+  final List<_TvBtn> _tvBot = [];
+
+  void _tvReg(List<_TvBtn> l, _TvBtn b) {
+    final i = l.indexWhere((x) => x.id == b.id);
+    if (i >= 0) {
+      l[i] = b;
+    } else {
+      l.add(b);
+    }
+  }
+
+  KeyEventResult _tvKey(KeyEvent e) {
+    final k = e.logicalKey;
+    final left = k == LogicalKeyboardKey.arrowLeft;
+    final right = k == LogicalKeyboardKey.arrowRight;
+    final up = k == LogicalKeyboardKey.arrowUp;
+    final down = k == LogicalKeyboardKey.arrowDown;
+    final sel = k == LogicalKeyboardKey.select ||
+        k == LogicalKeyboardKey.enter ||
+        k == LogicalKeyboardKey.numpadEnter ||
+        k == LogicalKeyboardKey.gameButtonA;
+    if (!(left || right || up || down || sel)) return KeyEventResult.ignored;
+    final isDown = e is KeyDownEvent;
+    final vod = !_item.isLive;
+    const handled = KeyEventResult.handled;
+
+    if (!_controls) {
+      // Menü kapalı: sol/sağ sarar, yukarı/aşağı menüyü gösterir, Tamam durdurur.
+      if ((left || right) && vod) {
+        _tvFocus = 'seek';
+        if (!_controls) _showControls();
+        return _seekKeys(_seekFocus, e);
+      }
+      if (!isDown) return handled;
+      _tvFocus = 'play';
+      if (sel) _togglePlay();
+      _showControls();
+      return handled;
+    }
+
+    _scheduleHide();
+    if (_tvFocus == 'seek' && vod) {
+      if (left || right) return _seekKeys(_seekFocus, e);
+      if (!isDown) return handled;
+      if (sel) return _seekKeys(_seekFocus, e);
+      if (up && _tvTop.isNotEmpty) setState(() => _tvFocus = _tvTop.first.id);
+      if (down && _tvBot.isNotEmpty) {
+        setState(() => _tvFocus =
+            _tvBot.any((b) => b.id == 'play') ? 'play' : _tvBot.first.id);
+      }
+      return handled;
+    }
+    if (!isDown) return handled;
+    final inTop = _tvTop.any((b) => b.id == _tvFocus);
+    final list = inTop ? _tvTop : _tvBot;
+    final i = list.indexWhere((b) => b.id == _tvFocus);
+    if (i < 0) {
+      if (_tvBot.isNotEmpty) {
+        setState(() => _tvFocus =
+            _tvBot.any((b) => b.id == 'play') ? 'play' : _tvBot.first.id);
+      }
+      return handled;
+    }
+    if (left && i > 0) setState(() => _tvFocus = list[i - 1].id);
+    if (right && i < list.length - 1) setState(() => _tvFocus = list[i + 1].id);
+    if (sel) list[i].act();
+    if (up) {
+      if (!inTop) {
+        if (vod) {
+          setState(() => _tvFocus = 'seek');
+        } else if (_tvTop.isNotEmpty) {
+          setState(() => _tvFocus = _tvTop.first.id);
+        }
+      }
+    }
+    if (down) {
+      if (inTop) {
+        if (vod) {
+          setState(() => _tvFocus = 'seek');
+        } else if (_tvBot.isNotEmpty) {
+          setState(() => _tvFocus =
+              _tvBot.any((b) => b.id == 'play') ? 'play' : _tvBot.first.id);
+        }
+      }
+    }
+    return handled;
+  }
   bool _autoNext = true;
   bool _normalize = false;
   Timer? _sleepTimer;
@@ -1134,6 +1253,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         children: [
           if (prevNext)
             _circle(Icons.skip_previous, () => _open(_index - 1),
+                id: 'prev',
                 size: 24,
                 label: _item.isLive ? 'Önceki Kanal' : 'Önceki Bölüm',
                 tooltip: _item.isLive ? 'Önceki kanal' : 'Önceki bölüm (Shift+P)'),
@@ -1143,13 +1263,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
             builder: (_, snap) => _circle(
               (snap.data ?? false) ? Icons.pause : Icons.play_arrow,
               _player.playOrPause,
+              id: 'play',
               size: 28,
-              autofocus: !vod && !_desktop,
+              autofocus: !vod && !_desktop && !kTv,
               tooltip: 'Oynat / Duraklat (K)',
             ),
           ),
           if (prevNext)
             _circle(Icons.skip_next, () => _open(_index + 1),
+                id: 'next',
                 size: 24,
                 label: _item.isLive ? 'Sonraki Kanal' : 'Sonraki Bölüm',
                 labelFirst: true,
@@ -1177,8 +1299,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           const Spacer(),
           if (vod) ...[
             _circle(Icons.subtitles_outlined, () => _openPanel('subs'),
+                id: 'subs',
                 tooltip: 'Altyazı ve ses (C)', size: 24, selected: _subsOn),
             _circle(Icons.speed, () => _openPanel('speed'),
+                id: 'speed',
                 tooltip: 'Çalma hızı (Shift + < >)',
                 size: 24,
                 selected: _rate != 1.0),
@@ -1188,6 +1312,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             initialData: _player.state.height,
             builder: (_, snap) {
               final h = snap.data;
+              if (kTv) {
+                _tvReg(_tvBot, _TvBtn('quality', () {
+                  _openPanel('quality');
+                  _scheduleHide();
+                }));
+              }
               return Tooltip(
                 message: 'Kalite',
                 child: Padding(
@@ -1201,6 +1331,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     builder: (_, __) => GlassBox(
                       radius: BorderRadius.circular(30),
                       blur: 14,
+                      selected: kTv && _tvFocus == 'quality',
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 12),
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1231,7 +1362,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget _controlsLayer() {
     final fav = widget.store.isFav(_item.key);
     final vod = !_item.isLive;
-    return FocusTraversalGroup(
+    _tvTop.clear();
+    _tvBot.clear();
+    return ExcludeFocus(
+      excluding: kTv,
+      child: FocusTraversalGroup(
       child: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -1253,7 +1388,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Row(
                 children: [
                   _circle(Icons.arrow_back, () => Navigator.of(context).pop(),
-                      tooltip: 'Geri', size: 26),
+                      id: 'back', row: 0, tooltip: 'Geri', size: 26),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Column(
@@ -1283,6 +1418,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       await widget.store.toggleFav(_item.key, snap: _item.snap);
                       if (mounted) setState(() {});
                     },
+                    id: 'fav',
+                    row: 0,
                     tooltip: 'Favori',
                     size: 26,
                   ),
@@ -1295,10 +1432,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 child: Focus(
                   focusNode: _seekFocus,
-                  autofocus: !_desktop,
+                  autofocus: !_desktop && !kTv,
                   onKeyEvent: _seekKeys,
                   child: Builder(builder: (ctx) {
-                    final f = Focus.of(ctx).hasFocus;
+                    final f = kTv
+                        ? _tvFocus == 'seek'
+                        : Focus.of(ctx).hasFocus;
                     return Container(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       decoration: BoxDecoration(
@@ -1320,8 +1459,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
+}
+
+class _TvBtn {
+  final String id;
+  final VoidCallback act;
+  _TvBtn(this.id, this.act);
 }
 
 class _TimeText extends StatefulWidget {
