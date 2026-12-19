@@ -99,6 +99,7 @@ class Catalog extends ChangeNotifier {
     seriesById = {for (final s in series) s.id: s};
     _latest = null;
     _weekly = null;
+    _stand = null;
   }
 
   Future<void> _fetchLive() async {
@@ -174,6 +175,8 @@ class Catalog extends ChangeNotifier {
 
   List<Movie>? _latest;
   List<Movie>? _weekly;
+  List<Movie>? _stand;
+  String? standCat;
 
   Set<String> _catIds(bool Function(String) test) =>
       {for (final c in movieCats) if (test(c.name)) c.id};
@@ -209,7 +212,26 @@ class Catalog extends ChangeNotifier {
         .toList();
   }
 
+  /// En yeni stand-up gösterileri (kategori adında ya da adında "stand-up" geçenler).
+  List<Movie> standups() {
+    if (_stand != null) return _stand!;
+    if (movieCats.isEmpty) return const [];
+    final ids = _catIds((n) => normalizeText(n).contains('stand'));
+    standCat = ids.isEmpty ? null : ids.first;
+    final re = RegExp(r'stand[ \-]?up');
+    final skip = _catIds((n) => isAdultCat(n) || isEpisodeCat(n));
+    return _stand = (movies
+            .where((m) =>
+                !skip.contains(m.categoryId) &&
+                (ids.contains(m.categoryId) || re.hasMatch(m.search)))
+            .toList()
+          ..sort((a, b) => b.added.compareTo(a.added)))
+        .take(10)
+        .toList();
+  }
+
   void resetDerived() {
+    _stand = null;
     _latest = null;
     _weekly = null;
   }

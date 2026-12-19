@@ -11,11 +11,12 @@ import '../theme.dart';
 import '../widgets.dart';
 import '../xtream.dart';
 import 'filter_dialog.dart';
+import 'home_feed.dart';
 import 'player_screen.dart';
 import 'series_screen.dart';
 import 'sidebar.dart';
 
-enum HomeTab { live, movies, series, favs, resume }
+enum HomeTab { home, live, movies, series, favs, resume }
 
 const _liveGrid = SliverGridDelegateWithMaxCrossAxisExtent(
   maxCrossAxisExtent: 200,
@@ -49,7 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchCtl = TextEditingController();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  HomeTab _tab = HomeTab.live;
+  HomeTab _tab = HomeTab.home;
   final Map<HomeTab, String> _cat = {
     HomeTab.live: 'all',
     HomeTab.movies: 'all',
@@ -87,6 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _seriesEntriesSig = '';
 
   static const _labels = {
+    HomeTab.home: 'Ana Sayfa',
     HomeTab.live: 'Canlı TV',
     HomeTab.movies: 'Filmler',
     HomeTab.series: 'Diziler',
@@ -291,8 +293,7 @@ class _HomeScreenState extends State<HomeScreen> {
             },
           ),
           const SizedBox(width: 4),
-          const Text('IPTV',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+          const AybkMark(),
           const SizedBox(width: 16),
           Expanded(
             child: Center(
@@ -646,6 +647,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _content() {
     switch (_tab) {
+      case HomeTab.home:
+        return _homeContent();
       case HomeTab.live:
         return _liveContent();
       case HomeTab.movies:
@@ -657,6 +660,47 @@ class _HomeScreenState extends State<HomeScreen> {
       case HomeTab.resume:
         return _resumeContent();
     }
+  }
+
+  Future<List<Episode>>? _homeEps;
+  String _homeEpsKey = '';
+
+  Widget _homeContent() {
+    final favSeries = <int>{
+      for (final k in _store.favs)
+        if (k.startsWith('series:'))
+          if (int.tryParse(k.substring(7)) != null) int.parse(k.substring(7)),
+    };
+    final ids = favSeries.toList()..sort();
+    final key = '${ids.join(',')}|${_catalog.series.length}';
+    if (key != _homeEpsKey) {
+      _homeEpsKey = key;
+      _homeEps = favSeries.isEmpty ? null : _catalog.newEpisodes(favSeries);
+    }
+    return HomeFeed(
+      store: _store,
+      catalog: _catalog,
+      movieEntries: _catalog.movies.isEmpty ? const [] : _movieList(),
+      epsFuture: _homeEps,
+      hasFavSeries: favSeries.isNotEmpty,
+      onMovie: _playMovie,
+      onChannels: _playChannels,
+      onEpisode: _playEpisode,
+      onToggleFavMovie: (m) {
+        _store.toggleFav('movie:${m.id}');
+        setState(() {});
+      },
+      onAllMovies: () {
+        _cat[HomeTab.movies] = 'all';
+        _selectTab(HomeTab.movies);
+      },
+      onAllLive: () => _selectTab(HomeTab.live),
+      onAllStandups: () {
+        _cat[HomeTab.movies] = _catalog.standCat ?? 'all';
+        _shown[HomeTab.movies] = 10;
+        _selectTab(HomeTab.movies);
+      },
+    );
   }
 
   Widget _empty(String t) => Center(

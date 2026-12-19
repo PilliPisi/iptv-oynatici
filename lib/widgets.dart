@@ -2,6 +2,43 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
+/// Sol üstteki AYBK yazısı: cam (liquid glass) görünümlü.
+class AybkMark extends StatelessWidget {
+  const AybkMark({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassBox(
+      radius: BorderRadius.circular(16),
+      blur: 10,
+      tint: const Color(0x66FFFFFF).withOpacity(0.10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      child: ShaderMask(
+        blendMode: BlendMode.srcIn,
+        shaderCallback: (r) => const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Colors.white, Color(0xFFBFE3FF), Color(0xFF5FA8FF)],
+          stops: [0.0, 0.5, 1.0],
+        ).createShader(r),
+        child: Text(
+          'AYBK',
+          style: TextStyle(
+            fontSize: 21,
+            fontWeight: FontWeight.w900,
+            fontStyle: FontStyle.italic,
+            letterSpacing: 1.5,
+            color: Colors.white,
+            shadows: [
+              Shadow(color: kAccent.withOpacity(0.8), blurRadius: 14),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Dokunmayla, fareyle ve TV kumandasıyla çalışan, odaklanınca büyüyen düğme.
 class Pressable extends StatefulWidget {
   final VoidCallback onTap;

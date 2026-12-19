@@ -40,6 +40,7 @@ class Store extends ChangeNotifier {
   double volume = 100;
   String tmdbKey = '';
   Set<String> trSub = {};
+  Map<String, int> liveHits = {};
 
   Store._(this._p);
 
@@ -74,6 +75,13 @@ class Store extends ChangeNotifier {
     s.volume = s._p.getDouble('volume') ?? 100;
     s.tmdbKey = s._p.getString('tmdb_key') ?? '';
     s.trSub = (s._p.getStringList('tr_sub') ?? const <String>[]).toSet();
+    try {
+      final lh = s._p.getString('live_hits');
+      if (lh != null) {
+        (jsonDecode(lh) as Map<String, dynamic>)
+            .forEach((k, v) => s.liveHits[k] = (v as num).toInt());
+      }
+    } catch (_) {}
     return s;
   }
 
@@ -82,6 +90,12 @@ class Store extends ChangeNotifier {
     if (trSub.add(key)) {
       await _p.setStringList('tr_sub', trSub.toList());
     }
+  }
+
+  /// Bir canlı yayın birkaç saniye izlenince sayacı artırır ("Popüler Canlı Yayınlar").
+  Future<void> bumpLive(String key) async {
+    liveHits[key] = (liveHits[key] ?? 0) + 1;
+    await _p.setString('live_hits', jsonEncode(liveHits));
   }
 
   Future<void> saveTmdbKey(String key) async {

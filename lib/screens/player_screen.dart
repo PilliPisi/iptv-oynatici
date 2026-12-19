@@ -109,6 +109,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     _subs.add(_player.stream.position.listen((p) {
       if (p > const Duration(seconds: 2)) _retries = 0;
+      if (_item.isLive && p > const Duration(seconds: 8) && _hitKey != _item.key) {
+        _hitKey = _item.key;
+        widget.store.bumpLive(_item.key);
+      }
     }));
     _tracks = _player.state.tracks;
     _track = _player.state.track;
@@ -125,6 +129,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
     _start();
   }
+
+  String? _hitKey;
 
   Future<void> _start() async {
     await _player.setVolume(_volume);
