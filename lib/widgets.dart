@@ -116,22 +116,24 @@ class _PressableState extends State<Pressable> {
         splashColor: kLight.withOpacity(0.15),
         onFocusChange: (v) => setState(() => _focused = v),
         child: AnimatedScale(
-          scale: kLite ? 1.0 : (_focused ? 1.05 : (_hover ? 1.02 : 1.0)),
-          duration: kLite ? Duration.zero : const Duration(milliseconds: 140),
+          scale: _focused
+              ? (kTv ? 1.1 : 1.05)
+              : (kLite ? 1.0 : (_hover ? 1.02 : 1.0)),
+          duration: const Duration(milliseconds: 120),
           child: AnimatedContainer(
-            duration: kLite ? Duration.zero : const Duration(milliseconds: 140),
+            duration: const Duration(milliseconds: 120),
             decoration: BoxDecoration(
               borderRadius: widget.radius,
               border: Border.all(
-                color: lit ? kLight : Colors.transparent,
+                color: lit ? (kTv && _focused ? Colors.white : kLight) : Colors.transparent,
                 width: kLite ? 3 : 2,
               ),
-              boxShadow: (lit && !kLite)
+              boxShadow: (lit && (!kLite || _focused))
                   ? [
                       BoxShadow(
-                          color: kAccent.withOpacity(0.55),
-                          blurRadius: 22,
-                          spreadRadius: 1),
+                          color: kLight.withOpacity(kTv ? 0.75 : 0.55),
+                          blurRadius: kTv ? 28 : 22,
+                          spreadRadius: kTv ? 3 : 1),
                     ]
                   : null,
             ),

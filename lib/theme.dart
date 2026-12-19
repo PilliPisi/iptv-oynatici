@@ -18,7 +18,31 @@ ThemeData buildTheme() {
     useMaterial3: true,
     colorSchemeSeed: kAccent,
   );
+  ButtonStyle tvBtn() => ButtonStyle(
+        side: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.focused)
+            ? const BorderSide(color: Colors.white, width: 3)
+            : null),
+        backgroundColor: WidgetStateProperty.resolveWith((st) =>
+            st.contains(WidgetState.focused) ? kAccent : null),
+        overlayColor: WidgetStateProperty.resolveWith((st) =>
+            st.contains(WidgetState.focused)
+                ? kLight.withOpacity(0.35)
+                : null),
+        elevation: WidgetStateProperty.resolveWith(
+            (st) => st.contains(WidgetState.focused) ? 8 : null),
+        shadowColor: const WidgetStatePropertyAll(kLight),
+      );
   return base.copyWith(
+    focusColor: kTv ? kLight.withOpacity(0.35) : null,
+    iconButtonTheme: kTv ? IconButtonThemeData(style: tvBtn()) : null,
+    filledButtonTheme: kTv ? FilledButtonThemeData(style: tvBtn()) : null,
+    textButtonTheme: kTv ? TextButtonThemeData(style: tvBtn()) : null,
+    outlinedButtonTheme: kTv ? OutlinedButtonThemeData(style: tvBtn()) : null,
+    listTileTheme: kTv
+        ? ListTileThemeData(
+            selectedColor: kLight,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))
+        : null,
     scaffoldBackgroundColor: kBg,
     canvasColor: kBg2,
     cardColor: kSurface,
