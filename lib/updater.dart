@@ -37,31 +37,62 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
     say('Bu sürümde güncelleme kontrolü yok.');
     return;
   }
+  String why = '';
   try {
-    final r = await http
-        .get(Uri.parse(_api),
-            headers: {'Accept': 'application/vnd.github+json'})
-        .timeout(const Duration(seconds: 15));
-    if (r.statusCode != 200) {
-      say('Güncelleme kontrol edilemedi.');
-      return;
-    }
-    final j = jsonDecode(r.body) as Map<String, dynamic>;
-    final n = int.tryParse(
-            (j['tag_name'] as String? ?? '').replaceAll(RegExp(r'\D'), '')) ??
-        0;
-    if (n <= kBuild) {
-      say('Uygulama güncel.');
-      return;
-    }
-    final abi = _abi();
+    int n = 0;
     String? url;
-    for (final a in (j['assets'] as List? ?? const [])) {
-      final name = (a['name'] as String? ?? '');
-      if (name.endsWith('.apk') && (abi == null || name.contains(abi))) {
-        url = a['browser_download_url'] as String?;
-        break;
+    final abi = _abi();
+    // 1) GitHub API; 2) olmazsa sürüm sayfasının yönlendirmesi (sınırı yok).
+    try {
+      final r = await http
+          .get(Uri.parse(_api),
+              headers: {'Accept': 'application/vnd.github+json'})
+          .timeout(const Duration(seconds: 25));
+      if (r.statusCode == 200) {
+        final j = jsonDecode(r.body) as Map<String, dynamic>;
+        n = int.tryParse((j['tag_name'] as String? ?? '')
+                .replaceAll(RegExp(r'\D'), '')) ??
+            0;
+        for (final a in (j['assets'] as List? ?? const [])) {
+          final name = (a['name'] as String? ?? '');
+          if (name.endsWith('.apk') && (abi == null || name.contains(abi))) {
+            url = a['browser_download_url'] as String?;
+            break;
+          }
+        }
+      } else {
+        why = 'api ${r.statusCode}';
       }
+    } catch (e) {
+      why = 'api ${e.runtimeType}';
+    }
+    if (n == 0) {
+      final c = http.Client();
+      try {
+        final req = http.Request('GET',
+            Uri.parse('https://github.com/PilliPisi/iptv-oynatici/releases/latest'))
+          ..followRedirects = false;
+        final res = await c.send(req).timeout(const Duration(seconds: 25));
+        final loc = res.headers['location'] ?? '';
+        n = int.tryParse(loc.split('/').last.replaceAll(RegExp(r'\D'), '')) ??
+            0;
+        if (n > 0) {
+          url = 'https://github.com/PilliPisi/iptv-oynatici/releases/download/'
+              'build-$n/app-${abi ?? 'armeabi-v7a'}-release.apk';
+        } else {
+          why += ' | sayfa ${res.statusCode}';
+        }
+      } finally {
+        c.close();
+      }
+    }
+    if (n == 0) {
+      say('Güncelleme kontrol edilemedi ($why).');
+      return;
+    }
+    if (n <= kBuild) {
+      say('Uygulama güncel (sürüm $kBuild).');
+      return;
     }
     if (url == null) {
       say('Bu cihaza uygun güncelleme dosyası bulunamadı.');
@@ -90,8 +121,8 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
       barrierDismissible: false,
       builder: (_) => _UpdateDialog(url: url!),
     );
-  } catch (_) {
-    say('Güncelleme kontrol edilemedi.');
+  } catch (e) {
+    say('Güncelleme kontrol edilemedi (${e.runtimeType}${why.isEmpty ? '' : ' | $why'}).');
   }
 }
 
