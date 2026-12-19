@@ -92,11 +92,10 @@ class LiveCard extends StatelessWidget {
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: kSurface,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                  child: GlassBox(
+                    blur: 0,
+                    radius: BorderRadius.circular(12),
+                    tint: const Color(0xCC0F1D40),
                     padding: const EdgeInsets.all(14),
                     child: netImage(
                       logo,
@@ -193,6 +192,7 @@ class MediaCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                     child: netImage(image),
                   ),
+                  const Positioned.fill(child: GlassFrame()),
                   if (watch == Watch.partial)
                     Positioned(
                       left: 0,

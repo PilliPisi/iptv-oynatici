@@ -114,6 +114,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _track = _player.state.track;
     _subs.add(_player.stream.tracks.listen((t) {
       if (mounted) setState(() => _tracks = t);
+      _recordTrSub(t);
       if (_aiOn && _aiNote.isNotEmpty) _aiPickSource();
     }));
     _subs.add(_player.stream.track.listen((t) {
@@ -220,6 +221,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     setState(() => _controls = false);
     _root.requestFocus();
+  }
+
+  /// Türkçe altyazı parçası varsa kaydeder; filtre bunu kullanır.
+  void _recordTrSub(Tracks t) {
+    if (_item.isLive) return;
+    final has = t.subtitle.any((s) {
+      final l = (s.language ?? '').toLowerCase();
+      final ti = (s.title ?? '').toLowerCase();
+      return l == 'tr' || l == 'tur' || ti.contains('türk') || ti.contains('turk');
+    });
+    if (!has) return;
+    final sid = _item.snap['sid'];
+    widget.store.markTrSub(sid is num ? 'series:${sid.toInt()}' : _item.key);
   }
 
   // ---- Ses / altyazı seçimi ----
@@ -675,16 +689,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _circle(IconData icon, VoidCallback onTap,
       {String? tooltip, double size = 22, bool autofocus = false}) {
-    final w = Pressable(
-      autofocus: autofocus,
-      radius: BorderRadius.circular(30),
-      onTap: () {
-        onTap();
-        _scheduleHide();
-      },
-      builder: (_, __) => Padding(
-        padding: const EdgeInsets.all(8),
-        child: Icon(icon, size: size, color: Colors.white),
+    final w = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 3),
+      child: Pressable(
+        autofocus: autofocus,
+        radius: BorderRadius.circular(30),
+        onTap: () {
+          onTap();
+          _scheduleHide();
+        },
+        builder: (_, __) => GlassBox(
+          radius: BorderRadius.circular(30),
+          blur: 12,
+          padding: const EdgeInsets.all(8),
+          child: Icon(icon, size: size, color: Colors.white),
+        ),
       ),
     );
     return tooltip == null ? w : Tooltip(message: tooltip, child: w);

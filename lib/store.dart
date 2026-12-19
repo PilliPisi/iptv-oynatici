@@ -39,6 +39,7 @@ class Store extends ChangeNotifier {
   final Map<String, Progress> progress = {};
   double volume = 100;
   String tmdbKey = '';
+  Set<String> trSub = {};
 
   Store._(this._p);
 
@@ -72,7 +73,15 @@ class Store extends ChangeNotifier {
     } catch (_) {}
     s.volume = s._p.getDouble('volume') ?? 100;
     s.tmdbKey = s._p.getString('tmdb_key') ?? '';
+    s.trSub = (s._p.getStringList('tr_sub') ?? const <String>[]).toSet();
     return s;
+  }
+
+  /// Oynatılırken Türkçe altyazı parçası görülen film/diziyi kaydeder.
+  Future<void> markTrSub(String key) async {
+    if (trSub.add(key)) {
+      await _p.setStringList('tr_sub', trSub.toList());
+    }
   }
 
   Future<void> saveTmdbKey(String key) async {

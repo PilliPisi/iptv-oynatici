@@ -5,6 +5,7 @@ import '../filtering.dart';
 import '../meta.dart';
 import '../media_widgets.dart';
 import '../play_item.dart';
+import '../star_loader.dart';
 import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -210,9 +211,23 @@ class _HomeScreenState extends State<HomeScreen> {
         body: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [kBg2, kBg],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0xFF0B2A66),
+                Color(0xFF0A1A44),
+                Color(0xFF1B1658),
+                Color(0xFF062B45),
+                Color(0xFF050B1E),
+              ],
+              stops: [0.0, 0.3, 0.55, 0.8, 1.0],
+            ),
+          ),
+          foregroundDecoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0.9, -0.9),
+              radius: 0.9,
+              colors: [kAccent.withOpacity(0.18), Colors.transparent],
             ),
           ),
           child: SafeArea(
@@ -404,12 +419,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<Entry<Movie>> _movieList() {
     final sig =
-        '${identityHashCode(_catalog.movies)}|${_catalog.movies.length}|${_meta.version}|${_catalog.movieCats.length}';
+        '${identityHashCode(_catalog.movies)}|${_catalog.movies.length}|${_meta.version}|${_catalog.movieCats.length}|${_store.trSub.length}';
     if (_movieEntries == null || sig != _movieEntriesSig) {
       final names = {for (final c in _catalog.movieCats) c.id: c.name};
       _movieEntries = [
         for (final m in _catalog.movies)
-          movieEntry(m, _meta.of('m:${m.id}'), names[m.categoryId] ?? ''),
+          movieEntry(m, _meta.of('m:${m.id}'), names[m.categoryId] ?? '',
+              knownSub: _store.trSub.contains('movie:${m.id}')),
       ];
       _movieEntriesSig = sig;
     }
@@ -418,12 +434,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<Entry<Series>> _seriesList() {
     final sig =
-        '${identityHashCode(_catalog.series)}|${_catalog.series.length}|${_meta.version}|${_catalog.seriesCats.length}';
+        '${identityHashCode(_catalog.series)}|${_catalog.series.length}|${_meta.version}|${_catalog.seriesCats.length}|${_store.trSub.length}';
     if (_seriesEntries == null || sig != _seriesEntriesSig) {
       final names = {for (final c in _catalog.seriesCats) c.id: c.name};
       _seriesEntries = [
         for (final s in _catalog.series)
-          seriesEntry(s, _meta.of('s:${s.id}'), names[s.categoryId] ?? ''),
+          seriesEntry(s, _meta.of('s:${s.id}'), names[s.categoryId] ?? '',
+              knownSub: _store.trSub.contains('series:${s.id}')),
       ];
       _seriesEntriesSig = sig;
     }
@@ -771,9 +788,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final r = applyFilter<T>(base, f, _sorts[tab] ?? SortMode.none);
     final total = r.together.length + r.rest.length;
     if (total == 0 && !r.noTogether) {
-      return _empty(_meta.scanning
-          ? 'Sonuç bulunamadı. Tarama sürüyor, biraz sonra tekrar dene.'
-          : 'Bu filtrelere uyan $noun bulunamadı.');
+      if (_meta.scanning) {
+        return StarLoader(
+          sub: 'Kütüphane taranıyor (${_meta.done}/${_meta.total}). '
+              'Uygun $noun bulundukça burada görünecek.',
+        );
+      }
+      return _empty('Bu filtrelere uyan $noun bulunamadı.');
     }
     var budget = _shown[tab] ?? 10;
     final topT = r.together.take(budget).toList();
@@ -823,6 +844,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (shown < total) {
       slivers.add(SliverToBoxAdapter(child: _moreButton(tab, total - shown)));
+    } else if (_meta.scanning) {
+      slivers.add(const SliverToBoxAdapter(
+        child: SizedBox(
+          height: 180,
+          child: StarLoader(
+              text: 'Daha fazla içerik taranıyor…'),
+        ),
+      ));
     } else {
       slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 24)));
     }

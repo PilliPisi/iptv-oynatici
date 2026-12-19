@@ -178,19 +178,30 @@ class _FilterDialogState extends State<FilterDialog> {
                         onSelected: (v) =>
                             setState(() => _f = _f.copyWith(dub: v)),
                       ),
-                      if (widget.hasSub)
-                        FilterChip(
-                          label: const Text('Türkçe Altyazı'),
-                          selected: _f.sub,
-                          onSelected: (v) =>
-                              setState(() => _f = _f.copyWith(sub: v)),
-                        ),
+                      FilterChip(
+                        label: const Text('Yerli'),
+                        selected: _f.yerli,
+                        onSelected: (v) =>
+                            setState(() => _f = _f.copyWith(yerli: v)),
+                      ),
+                      FilterChip(
+                        label: const Text('Yabancı'),
+                        selected: _f.yabanci,
+                        onSelected: (v) =>
+                            setState(() => _f = _f.copyWith(yabanci: v)),
+                      ),
+                      FilterChip(
+                        label: const Text('Türkçe Altyazı'),
+                        selected: _f.sub,
+                        onSelected: (v) =>
+                            setState(() => _f = _f.copyWith(sub: v)),
+                      ),
                     ],
                   ),
                   Text(
                     widget.hasSub
-                        ? 'Dil, yapımın adından ve kategorisinden anlaşılır.'
-                        : 'Sunucu altyazı bilgisi vermiyor; Dublaj, "(DUAL)" kategorilerinden ve adı "TR" ile biten yapımlardan anlaşılır.',
+                        ? 'Altyazı: oynatırken Türkçe altyazı parçası görülen ya da adında yazan yapımlar.'
+                        : 'Sunucu altyazı bilgisi vermiyor. Türkçe altyazı seçeneği, bir yapımı oynattıkça öğrenilir. Dublaj "(DUAL)" kategorilerinden ve adı "TR" ile biten yapımlardan anlaşılır. Yerli/Yabancı kategori ve oyuncu adlarından tahmin edilir.',
                     style: TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                   _title('Oyuncu (en fazla 3)'),

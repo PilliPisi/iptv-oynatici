@@ -4,7 +4,7 @@ import 'xtream.dart';
 enum SortMode { none, yearAsc, yearDesc, ratingDesc, addedDesc, nameAsc }
 
 const sortLabels = <SortMode, String>{
-  SortMode.none: 'Varsayılan',
+  SortMode.none: 'Varsayılan (yeniden eskiye)',
   SortMode.yearAsc: 'Yıl: eskiden yeniye',
   SortMode.yearDesc: 'Yıl: yeniden eskiye',
   SortMode.ratingDesc: 'Puan: yüksekten düşüğe',
@@ -24,6 +24,8 @@ class MediaFilter {
   final int yearMax;
   final bool dub;
   final bool sub;
+  final bool yerli;
+  final bool yabanci;
   final List<String> actors;
   final List<String> directors;
   final Set<String> platforms;
@@ -37,6 +39,8 @@ class MediaFilter {
     int? yearMax,
     this.dub = false,
     this.sub = false,
+    this.yerli = false,
+    this.yabanci = false,
     this.actors = const [],
     this.directors = const [],
     this.platforms = const {},
@@ -52,6 +56,7 @@ class MediaFilter {
       (ratingActive ? 1 : 0) +
       (yearActive ? 1 : 0) +
       (dub || sub ? 1 : 0) +
+      (yerli || yabanci ? 1 : 0) +
       (actors.isNotEmpty ? 1 : 0) +
       (directors.isNotEmpty ? 1 : 0) +
       (platforms.isNotEmpty ? 1 : 0) +
@@ -67,6 +72,8 @@ class MediaFilter {
     int? yearMax,
     bool? dub,
     bool? sub,
+    bool? yerli,
+    bool? yabanci,
     List<String>? actors,
     List<String>? directors,
     Set<String>? platforms,
@@ -80,6 +87,8 @@ class MediaFilter {
         yearMax: yearMax ?? this.yearMax,
         dub: dub ?? this.dub,
         sub: sub ?? this.sub,
+        yerli: yerli ?? this.yerli,
+        yabanci: yabanci ?? this.yabanci,
         actors: actors ?? this.actors,
         directors: directors ?? this.directors,
         platforms: platforms ?? this.platforms,
@@ -106,6 +115,7 @@ class Entry<T> {
   final Set<String> studios;
   final bool dub;
   final bool sub;
+  final bool yerli;
   final bool hidden; // yetişkin ya da dizi bölümü: filtre sonuçlarına girmez
 
   const Entry({
@@ -126,21 +136,35 @@ class Entry<T> {
     required this.studios,
     required this.dub,
     required this.sub,
+    required this.yerli,
     required this.hidden,
   });
 }
 
 final _dubRe = RegExp(r'dublaj|\btr[ ._\-]?dub|turkce ses|(^|[\s\-\(\[])tr[\)\]]?$');
 final _subRe = RegExp(r'alt ?yazi|\btr[ ._\-]?sub|turkce alt');
+final _foreignCatRe = RegExp(r'^(de|en|fr)/|^film ~');
+final _turkOnlyRe = RegExp(
+    r'yerli|yesilcam|kemal sunal|cakallarla|kutsal damacana|recep ivedik|turk kai|/dizi ~ tv|tv final|trt tabii|exxen|\bgain\b|puhu|turkcell|vodafone|guldur|survivor|cok guzel|eglence|tod/');
+final _turkChar = RegExp(r'[çşğıİÇŞĞ]');
 
-/// Ad ve kategori adından dublaj / altyazı tahmini.
-/// Bu sunucuda "(DUAL)" kategorileri ve adı "TR" ile biten filmler Türkçe dublajlıdır.
-({bool dub, bool sub}) languageFlags(String name, String categoryName) {
+/// Yerli / yabancı, Türkçe dublaj ve altyazı tahmini. Bu sunucuda:
+/// "YERLI", "TV FINAL", "EXXEN" gibi kategoriler Türk yapımı; "DE/", "EN/" kategorileri
+/// yabancı; "(DUAL)" kategorileri ve adı "TR" ile biten yapımlar Türkçe dublajlı.
+/// Altyazı bilgisi sunucuda yoktur; oynatılırken Türkçe altyazı parçası görülenler [knownSub] olur.
+({bool dub, bool sub, bool yerli}) languageFlags(
+    String name, String categoryName, List<String> cast, bool knownSub) {
   final n = normalizeText(name.trim());
   final c = normalizeText(categoryName);
-  final dub = c.contains('dual') || _dubRe.hasMatch(n) || c.contains('dublaj');
-  final sub = _subRe.hasMatch(n) || _subRe.hasMatch(c);
-  return (dub: dub, sub: sub);
+  final foreignCat = _foreignCatRe.hasMatch(c);
+  final turkCast = cast.where((x) => _turkChar.hasMatch(x)).length;
+  final turkishCast = turkCast >= 2 || (cast.length <= 2 && turkCast >= 1);
+  final yerli = !foreignCat && (_turkOnlyRe.hasMatch(c) || turkishCast);
+  final dub = !yerli &&
+      !foreignCat &&
+      (c.startsWith('tr/') || c.contains('dual') || _dubRe.hasMatch(n));
+  final sub = knownSub || _subRe.hasMatch(n) || _subRe.hasMatch(c);
+  return (dub: dub, sub: sub, yerli: yerli);
 }
 
 const _platformPatterns = <String, String>{
@@ -199,8 +223,9 @@ Entry<T> _entry<T>({
   required Meta? meta,
   required String catName,
   required bool hidden,
+  required bool knownSub,
 }) {
-  final lang = languageFlags(name, catName);
+  final lang = languageFlags(name, catName, meta?.cast ?? const [], knownSub);
   final r = (meta != null && meta.rating > 0) ? meta.rating : fallbackRating;
   final nets = normalizeText('$catName ${meta?.networks.join(' ') ?? ''}');
   final stud = normalizeText(
@@ -223,11 +248,14 @@ Entry<T> _entry<T>({
     studios: _match(_studioRe, stud),
     dub: lang.dub,
     sub: lang.sub,
+    yerli: lang.yerli,
     hidden: hidden,
   );
 }
 
-Entry<Movie> movieEntry(Movie m, Meta? meta, String catName) => _entry<Movie>(
+Entry<Movie> movieEntry(Movie m, Meta? meta, String catName,
+        {bool knownSub = false}) =>
+    _entry<Movie>(
       item: m,
       key: 'movie:${m.id}',
       name: m.name,
@@ -237,9 +265,11 @@ Entry<Movie> movieEntry(Movie m, Meta? meta, String catName) => _entry<Movie>(
       meta: meta,
       catName: catName,
       hidden: isAdultCat(catName) || isEpisodeCat(catName),
+      knownSub: knownSub,
     );
 
-Entry<Series> seriesEntry(Series s, Meta? meta, String catName) =>
+Entry<Series> seriesEntry(Series s, Meta? meta, String catName,
+        {bool knownSub = false}) =>
     _entry<Series>(
       item: s,
       key: 'series:${s.id}',
@@ -250,6 +280,7 @@ Entry<Series> seriesEntry(Series s, Meta? meta, String catName) =>
       meta: meta,
       catName: catName,
       hidden: isAdultCat(catName),
+      knownSub: knownSub,
     );
 
 class FilterResult<T> {
@@ -281,6 +312,10 @@ bool _passes<T>(Entry<T> e, MediaFilter f) {
   if (f.dub || f.sub) {
     if (!((f.dub && e.dub) || (f.sub && e.sub))) return false;
   }
+  if (f.yerli != f.yabanci) {
+    if (f.yerli && !e.yerli) return false;
+    if (f.yabanci && e.yerli) return false;
+  }
   if (f.platforms.isNotEmpty && !f.platforms.any(e.platforms.contains)) {
     return false;
   }
@@ -295,7 +330,7 @@ bool _passes<T>(Entry<T> e, MediaFilter f) {
 }
 
 List<Entry<T>> sortEntries<T>(List<Entry<T>> l, SortMode s) {
-  if (s == SortMode.none) return l;
+  if (s == SortMode.none) s = SortMode.yearDesc; // varsayılan: yeniden eskiye
   final out = List<Entry<T>>.of(l);
   // Bilgisi olmayanlar (0) her zaman sona gider.
   int known(num a, num b, bool asc) {

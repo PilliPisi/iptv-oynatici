@@ -64,15 +64,63 @@ const _genreMap = <String, String>{
   'tv filmi': 'TV Filmi',
   'kids': 'Çocuk',
   'cocuk': 'Çocuk',
+  'cocuklar': 'Çocuk',
+  'krimi': 'Suç',
+  'komodie': 'Komedi',
+  'familie': 'Aile',
+  'dokumentarfilm': 'Belgesel',
+  'dokumentation': 'Belgesel',
+  'doku': 'Belgesel',
+  'politik': 'Politik',
+  'politics': 'Politik',
+  'gerceklik': 'Gerçeklik',
+  'reality': 'Gerçeklik',
+  'pembe dizi': 'Pembe Dizi',
+  'talk': 'Talk Show',
+  'anime': 'Anime',
 };
 
-List<String> canonGenres(String raw) {
+final _sciRe = RegExp(
+    r'uzay|gezegen|robot|uzayli|galaksi|gelecek|yapay zeka|bilim|space|alien|future|android|distopya|virus|salgin|teknoloji|zaman yolculugu|klon|siber|makine');
+final _fantRe = RegExp(
+    r'kral|krallik|ejderha|buyu|sovalye|sihir|kilic|lord|dragon|wizard|magic|knight|kingdom|yaratik|tanri|cadi|peri|elf|buyucu|efsane|hanedan|tahta');
+
+/// Tür adlarını Türkçe tek yazıma çevirir. Sunucunun "Bilim Kurgu & Fantazi" gibi
+/// birleşik etiketlerinde [context] (başlık + özet) kelimelerine bakarak ikisinden
+/// doğru olanı seçer; ayırt edilemezse ikisini de verir.
+List<String> canonGenres(String raw, {String context = ''}) {
   final out = <String>[];
-  for (final part in raw.split(RegExp(r'[,/|;&]| ve '))) {
-    final t = part.trim();
-    if (t.isEmpty) continue;
-    final g = _genreMap[normalizeText(t)] ?? (t[0].toUpperCase() + t.substring(1));
+  void add(String g) {
     if (!out.contains(g)) out.add(g);
+  }
+
+  final ctx = normalizeText(context);
+  final cleaned = raw.replaceAll('&amp;', '&');
+  for (final tok in cleaned.split(RegExp(r'[,/|;]| ve '))) {
+    final t = tok.trim();
+    if (t.isEmpty) continue;
+    final parts = t.split('&').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    final gs = [
+      for (final p in parts)
+        _genreMap[normalizeText(p)] ?? (p[0].toUpperCase() + p.substring(1)),
+    ];
+    if (gs.contains('Bilim Kurgu') && gs.contains('Fantastik')) {
+      final sci = _sciRe.hasMatch(ctx);
+      final fan = _fantRe.hasMatch(ctx);
+      if (sci && !fan) {
+        add('Bilim Kurgu');
+      } else if (fan && !sci) {
+        add('Fantastik');
+      } else {
+        add('Bilim Kurgu');
+        add('Fantastik');
+      }
+      for (final g in gs) {
+        if (g != 'Bilim Kurgu' && g != 'Fantastik') add(g);
+      }
+    } else {
+      gs.forEach(add);
+    }
   }
   return out;
 }
@@ -181,7 +229,7 @@ class Meta {
       };
 
   factory Meta.fromJson(Map<String, dynamic> j) => Meta(
-        genres: (j['g'] as List).map((e) => '$e').toList(),
+        genres: canonGenres((j['g'] as List).map((e) => '$e').join(',')),
         cast: (j['c'] as List).map((e) => '$e').toList(),
         year: (j['y'] as num).toInt(),
         rating: (j['r'] as num).toDouble(),
@@ -196,7 +244,7 @@ class Meta {
       );
 
   factory Meta.fromSeries(Series s) => Meta(
-        genres: canonGenres(s.genre),
+        genres: canonGenres(s.genre, context: '${s.name} ${s.plot}'),
         cast: splitNames(s.cast),
         directors: splitNames(s.director),
         year: s.year,
@@ -225,7 +273,8 @@ _ProviderInfo? _parseProviderInfo(String body) {
       ? _str(info['actors'])
       : _str(info['cast']);
   return _ProviderInfo(
-    canonGenres(_str(info['genre'])),
+    canonGenres(_str(info['genre']),
+        context: '${_str(info['name'])} ${_str(info['plot'] ?? info['description'])}'),
     splitNames(actors),
     splitNames(_str(info['director'])),
     yearFromDate(_str(info['releasedate'] ?? info['releaseDate'] ?? info['year'])),
@@ -341,7 +390,7 @@ class MetaStore extends ChangeNotifier {
       // Diziler: bilgi zaten liste içinde gelir, ağ gerekmez.
       for (final s in cat.series) {
         final cur = data['s:${s.id}'];
-        if (cur == null || (cur.lvl < 2 && cur.ver < kMetaVer)) {
+        if (cur == null || cur.lvl < 2) {
           data['s:${s.id}'] = Meta.fromSeries(s);
         }
       }
@@ -368,6 +417,9 @@ class MetaStore extends ChangeNotifier {
           }
         }
       }
+      // En yeni eklenenler önce taranır; eski içerikler sonra, arka planda.
+      tasks.sort((a, b) => (b.movie?.added ?? b.series?.added ?? 0)
+          .compareTo(a.movie?.added ?? a.series?.added ?? 0));
       total = tasks.length;
       _notifyNow();
 
@@ -385,7 +437,7 @@ class MetaStore extends ChangeNotifier {
           } catch (_) {}
           done++;
           if (done % 25 == 0) _notifySoon();
-          if (done % 300 == 0) await _save();
+          if (done % 200 == 0) await _save();
         }
       }
 

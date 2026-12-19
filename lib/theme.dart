@@ -49,7 +49,8 @@ ThemeData buildTheme() {
   );
 }
 
-/// Liquid Glass benzeri yüzey: bulanıklık + koyu lacivert tonlama + ince ışık kenarı.
+/// AYBK logosundaki gibi cam yüzey: bulanıklık, koyu lacivert ton, parlak üst yansıma
+/// ve çift ince ışık kenarı. [blur] 0 verilirse bulanıklık atlanır (çok sayıda kartta hız için).
 class GlassBox extends StatelessWidget {
   final Widget child;
   final BorderRadius radius;
@@ -70,35 +71,64 @@ class GlassBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: selected
-                  ? [const Color(0xCC2F7BFF), const Color(0xB31B4FB8)]
-                  : [
-                      tint,
-                      Color.alphaBlend(const Color(0x14FFFFFF), tint),
-                    ],
-            ),
-            border: Border.all(
-              color: selected ? kLight.withOpacity(0.8) : const Color(0x33FFFFFF),
-              width: 1,
-            ),
-            boxShadow: selected
-                ? [BoxShadow(color: kAccent.withOpacity(0.45), blurRadius: 16)]
-                : null,
-          ),
-          child: child,
+    final body = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: selected
+              ? [const Color(0xCC2F7BFF), const Color(0xB31B4FB8)]
+              : [tint, Color.alphaBlend(const Color(0x14FFFFFF), tint)],
+        ),
+        border: Border.all(
+          color: selected ? kLight.withOpacity(0.85) : const Color(0x44BFE3FF),
+          width: 1,
+        ),
+        boxShadow: selected
+            ? [BoxShadow(color: kAccent.withOpacity(0.45), blurRadius: 16)]
+            : null,
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: radius,
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment(0.2, 0.1),
+          colors: [Color(0x40FFFFFF), Color(0x00FFFFFF)],
         ),
       ),
+      child: child,
+    );
+    return ClipRRect(
+      borderRadius: radius,
+      child: blur <= 0
+          ? body
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+              child: body,
+            ),
     );
   }
+}
+
+/// Afişin üstüne cam kenar ve üst yansıma ekler (tıklamayı engellemez).
+class GlassFrame extends StatelessWidget {
+  final BorderRadius radius;
+  const GlassFrame({super.key, this.radius = const BorderRadius.all(Radius.circular(12))});
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(color: const Color(0x66BFE3FF), width: 1.2),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment(0.1, -0.1),
+              colors: [Color(0x38FFFFFF), Color(0x00FFFFFF)],
+            ),
+          ),
+        ),
+      );
 }
