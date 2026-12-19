@@ -10,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../ai_subtitle.dart';
 import '../play_item.dart';
 import '../store.dart';
+import '../perf.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import '../xtream.dart';
@@ -39,7 +40,8 @@ class PlayerScreen extends StatefulWidget {
 class _PlayerScreenState extends State<PlayerScreen> {
   // Büyük ara bellek: hızlı internette yüksek bitrate'li yayınlar takılmadan oynar.
   late final Player _player = Player(
-    configuration: const PlayerConfiguration(bufferSize: 128 * 1024 * 1024),
+    configuration: PlayerConfiguration(
+        bufferSize: (Platform.isAndroid ? 32 : 128) * 1024 * 1024),
   );
   late final VideoController _video = VideoController(_player);
   final FocusNode _root = FocusNode();
@@ -78,6 +80,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _index = widget.index;
     _item = widget.itemAt(_index);
     _volume = widget.store.volume;
+    kPlayerOpen = true;
     if (_mobile) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       SystemChrome.setPreferredOrientations([
@@ -146,10 +149,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await p.setProperty('hls-bitrate', 'max');
       await p.setProperty('network-timeout', '15');
       await p.setProperty('cache', 'yes');
-      await p.setProperty('demuxer-max-bytes', '134217728');
-      await p.setProperty('demuxer-max-back-bytes', '67108864');
-      await p.setProperty('demuxer-readahead-secs', live ? '10' : '60');
-      await p.setProperty('cache-secs', live ? '10' : '60');
+      final tv = Platform.isAndroid;
+      // TV kutularında bellek azdır; büyük ara bellek takılma ve çökme yapar.
+      await p.setProperty(
+          'demuxer-max-bytes', tv ? '25165824' : '134217728');
+      await p.setProperty(
+          'demuxer-max-back-bytes', tv ? '4194304' : '67108864');
+      await p.setProperty(
+          'demuxer-readahead-secs', live ? (tv ? '6' : '10') : (tv ? '20' : '60'));
+      await p.setProperty(
+          'cache-secs', live ? (tv ? '6' : '10') : (tv ? '20' : '60'));
+      if (tv) {
+        // Donanım çözücü önce denenir; olmazsa yazılım çözücüye düşer.
+        await p.setProperty('hwdec', 'mediacodec,mediacodec-copy');
+        // 5.1 / DTS gibi sesler TV'de çalışmazsa sorun olmasın diye stereoya indirilir.
+        await p.setProperty('audio-channels', 'stereo');
+        await p.setProperty('framedrop', 'vo');
+        await p.setProperty('vd-lavc-skiploopfilter', 'nonref');
+        await p.setProperty('vd-lavc-fast', 'yes');
+        await p.setProperty('vd-lavc-threads', '4');
+        await p.setProperty('video-sync', 'audio');
+        await p.setProperty('interpolation', 'no');
+      }
       await p.setProperty('demuxer-lavf-analyzeduration', '1');
       await p.setProperty('demuxer-lavf-probesize', '2000000');
     } catch (_) {}
@@ -220,7 +241,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _scheduleHide() {
     _hideControlsTimer?.cancel();
-    _hideControlsTimer = Timer(const Duration(seconds: 5), _hideControls);
+    _hideControlsTimer = Timer(const Duration(seconds: 8), _hideControls);
   }
 
   void _hideControls() {
@@ -466,85 +487,126 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  void _seekBy(Duration d) {
-    final t = _player.state.position + d;
-    _player.seek(t < Duration.zero ? Duration.zero : t);
+  String _seekHint = '';
+  Timer? _seekHintTimer;
+  int _repeat = 0;
+
+  void _hint(String t) {
+    _seekHintTimer?.cancel();
+    if (mounted) setState(() => _seekHint = t);
+    _seekHintTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _seekHint = '');
+    });
+  }
+
+  String _fmtDur(Duration d) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60);
+    final s = d.inSeconds.remainder(60);
+    return h > 0 ? '$h:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
+  }
+
+  /// Tuş basılı tutulursa sarma adımı büyür (10 sn → 30 sn → 60 sn).
+  void _seekKey(bool forward) {
+    final step = _repeat < 3 ? 10 : (_repeat < 10 ? 30 : 60);
+    final dur = _player.state.duration;
+    var t = _player.state.position +
+        Duration(seconds: forward ? step : -step);
+    if (t < Duration.zero) t = Duration.zero;
+    if (dur > Duration.zero && t > dur) t = dur;
+    _player.seek(t);
+    _hint('${forward ? '▶▶' : '◀◀'} ${_fmtDur(t)}');
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
-    if (e is! KeyDownEvent) return KeyEventResult.ignored;
     final k = e.logicalKey;
-    if (k == LogicalKeyboardKey.escape) {
+    final isDown = e is KeyDownEvent;
+    final isRep = e is KeyRepeatEvent;
+    if (e is KeyUpEvent) {
+      _repeat = 0;
+      return KeyEventResult.ignored;
+    }
+    // Geri tuşu: önce menü kapanır, sonra oynatıcıdan çıkılır.
+    if (k == LogicalKeyboardKey.escape ||
+        k == LogicalKeyboardKey.goBack ||
+        k == LogicalKeyboardKey.browserBack) {
+      if (!isDown) return KeyEventResult.handled;
       if (_fullscreen) {
         _toggleFullscreen();
-      } else if (_controls) {
-        _hideControls();
       } else {
         Navigator.of(context).maybePop();
       }
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.f11) {
+    if (isDown &&
+        (k == LogicalKeyboardKey.keyF || k == LogicalKeyboardKey.f11)) {
       _toggleFullscreen();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.keyM) {
+    if (isDown && k == LogicalKeyboardKey.keyM) {
       _toggleMute();
       return KeyEventResult.handled;
     }
+    // Oynat/duraklat ve kanal/bölüm tuşları her zaman çalışır.
+    if (isDown &&
+        (k == LogicalKeyboardKey.space ||
+            k == LogicalKeyboardKey.mediaPlayPause ||
+            k == LogicalKeyboardKey.mediaPlay ||
+            k == LogicalKeyboardKey.mediaPause)) {
+      final was = _player.state.playing;
+      _player.playOrPause();
+      _hint(was ? '❚❚ Duraklatıldı' : '▶ Oynatılıyor');
+      return KeyEventResult.handled;
+    }
+    if (isDown &&
+        (k == LogicalKeyboardKey.channelUp ||
+            k == LogicalKeyboardKey.mediaTrackNext)) {
+      _open(_index + 1);
+      return KeyEventResult.handled;
+    }
+    if (isDown &&
+        (k == LogicalKeyboardKey.channelDown ||
+            k == LogicalKeyboardKey.mediaTrackPrevious)) {
+      _open(_index - 1);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.mediaFastForward ||
+        k == LogicalKeyboardKey.mediaRewind) {
+      if (!_item.isLive) {
+        if (isRep) _repeat++;
+        _seekKey(k == LogicalKeyboardKey.mediaFastForward);
+      }
+      return KeyEventResult.handled;
+    }
     if (_controls) {
-      // Kontroller açıkken ok tuşları düğmeler arasında gezinmek içindir.
+      // Menü açıkken ok tuşları düğmeler arasında gezinmek içindir.
       _scheduleHide();
       return KeyEventResult.ignored;
     }
-    if (_item.isLive) {
-      if (k == LogicalKeyboardKey.arrowUp ||
-          k == LogicalKeyboardKey.channelDown ||
-          k == LogicalKeyboardKey.mediaTrackPrevious) {
-        _open(_index - 1);
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowDown ||
-          k == LogicalKeyboardKey.channelUp ||
-          k == LogicalKeyboardKey.mediaTrackNext) {
-        _open(_index + 1);
-        return KeyEventResult.handled;
-      }
-    } else {
-      if (k == LogicalKeyboardKey.arrowLeft) {
-        _seekBy(const Duration(seconds: -10));
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowRight) {
-        _seekBy(const Duration(seconds: 10));
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowUp) {
-        _setVolume(_volume + 5, persist: true);
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.arrowDown) {
-        _setVolume(_volume - 5, persist: true);
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.mediaTrackNext) {
-        _open(_index + 1);
-        return KeyEventResult.handled;
-      }
-      if (k == LogicalKeyboardKey.mediaTrackPrevious) {
-        _open(_index - 1);
-        return KeyEventResult.handled;
-      }
-    }
-    if (k == LogicalKeyboardKey.space ||
-        k == LogicalKeyboardKey.mediaPlayPause) {
-      _player.playOrPause();
+    // Menü kapalıyken:
+    //  yukarı / aşağı → menüyü açar, tamam → duraklat/oynat, sol/sağ → sar.
+    if (isDown &&
+        (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown)) {
+      _showControls();
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.select ||
-        k == LogicalKeyboardKey.enter ||
-        k == LogicalKeyboardKey.numpadEnter) {
-      _showControls();
+    if (k == LogicalKeyboardKey.arrowLeft ||
+        k == LogicalKeyboardKey.arrowRight) {
+      if (!_item.isLive) {
+        if (isRep) _repeat++;
+        _seekKey(k == LogicalKeyboardKey.arrowRight);
+      }
+      return KeyEventResult.handled;
+    }
+    if (isDown &&
+        (k == LogicalKeyboardKey.select ||
+            k == LogicalKeyboardKey.enter ||
+            k == LogicalKeyboardKey.numpadEnter ||
+            k == LogicalKeyboardKey.gameButtonA)) {
+      final was = _player.state.playing;
+      _player.playOrPause();
+      _hint(was ? '❚❚ Duraklatıldı' : '▶ Oynatılıyor');
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -552,7 +614,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    kPlayerOpen = false;
     _saveProgress();
+    _seekHintTimer?.cancel();
     _hideControlsTimer?.cancel();
     _hideTitleTimer?.cancel();
     _saveTimer?.cancel();
@@ -623,6 +687,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ? const Center(child: CircularProgressIndicator())
                       : const SizedBox.shrink(),
                 ),
+                if (_seekHint.isNotEmpty)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 22, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xCC050B1E),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(_seekHint,
+                              style: const TextStyle(
+                                  fontSize: 26, fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (_title && !_controls) _titleBadge(),
                 if (_error != null) _errorBox(),
                 if (_controls) _controlsLayer(),
@@ -797,6 +879,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       tooltip: 'Oynat / Duraklat',
                     ),
                   ),
+                  if (vod)
+                    _circle(Icons.replay_10, () => _seekKey(false),
+                        size: 28, tooltip: '10 sn geri'),
+                  if (vod)
+                    _circle(Icons.forward_10, () => _seekKey(true),
+                        size: 28, tooltip: '10 sn ileri'),
                   _circle(Icons.skip_next, () => _open(_index + 1),
                       size: 30, tooltip: 'Sonraki'),
                   _circle(

@@ -2,6 +2,8 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import 'perf.dart';
+
 // Koyu lacivert zemin + mavi vurgu + açık mavi ışıltı.
 const kBg = Color(0xFF050B1E);
 const kBg2 = Color(0xFF0A1530);
@@ -102,7 +104,7 @@ class GlassBox extends StatelessWidget {
     );
     return ClipRRect(
       borderRadius: radius,
-      child: blur <= 0
+      child: (blur <= 0 || kLite)
           ? body
           : BackdropFilter(
               filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),

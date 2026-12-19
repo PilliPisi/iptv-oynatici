@@ -637,19 +637,18 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
     if (names.isEmpty) return const SizedBox.shrink();
     return SizedBox(
-      height: 48,
+      height: 42,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+        padding: const EdgeInsets.fromLTRB(20, 2, 16, 8),
         children: [
           for (final k in ['all', ...names]) ...[
-            GlassButton(
-              height: 34,
+            SubChip(
               label: k == 'all' ? 'Hepsi' : k,
               selected: _liveSub == k,
               onTap: () => setState(() => _liveSub = k),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
           ],
         ],
       ),

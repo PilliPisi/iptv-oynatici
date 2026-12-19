@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import 'perf.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -18,6 +19,7 @@ Widget _placeholder() => Container(
 /// İnternetten resim yükler; adres boşsa ya da hata olursa yer tutucu gösterir.
 Widget netImage(String url,
     {BoxFit fit = BoxFit.cover, int cacheWidth = 400, Widget? fallback}) {
+  if (kLite && cacheWidth > 260) cacheWidth = 260;
   final fb = fallback ?? _placeholder();
   if (url.isEmpty) return fb;
   return Image.network(
@@ -171,7 +173,7 @@ class MediaCard extends StatelessWidget {
                 fit: StackFit.expand,
                 clipBehavior: Clip.none,
                 children: [
-                  if (image.isNotEmpty)
+                  if (image.isNotEmpty && !kLite)
                     Positioned(
                       left: -6,
                       right: -6,

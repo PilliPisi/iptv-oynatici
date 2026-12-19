@@ -143,6 +143,44 @@ class _PressableState extends State<Pressable> {
 }
 
 /// Cam görünümlü (Liquid Glass) düğme: ikon + yazı, isteğe bağlı seçili hali.
+/// Alt kategori seçicisi: ana sekme butonlarından farklı, düz ve küçük bir hap.
+class SubChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  const SubChip(
+      {super.key,
+      required this.label,
+      required this.selected,
+      required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      radius: BorderRadius.circular(8),
+      builder: (_, __) => Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          color: selected ? Colors.white : const Color(0x22FFFFFF),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: selected ? kBg : Colors.white70,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class GlassButton extends StatelessWidget {
   final IconData? icon;
   final String? label;

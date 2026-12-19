@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'intro.dart';
+import 'perf.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'store.dart';
@@ -11,6 +14,13 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  if (Platform.isAndroid) {
+    kLite = true;
+    // Sınırlı belleği olan TV kutuları için resim önbelleği küçük tutulur.
+    PaintingBinding.instance.imageCache
+      ..maximumSize = 150
+      ..maximumSizeBytes = 60 << 20;
+  }
   final store = await Store.load();
   runApp(App(store: store));
 }
@@ -27,6 +37,33 @@ class _AppState extends State<App> {
   bool _intro = true;
   Store get store => widget.store;
 
+  /// TV'de (geniş Android ekran) arayüz 1280 birimlik sanal genişliğe göre
+  /// çizilir; böylece butonlar ve yazılar küçülür, üst üste binmez.
+  Widget _tvScale(BuildContext context, Widget child) {
+    if (!Platform.isAndroid) return child;
+    final mq = MediaQuery.of(context);
+    final w = mq.size.width;
+    if (w < 900) return child;
+    const vw = 1280.0;
+    final vh = mq.size.height * vw / w;
+    return FittedBox(
+      fit: BoxFit.fill,
+      child: SizedBox(
+        width: vw,
+        height: vh,
+        child: MediaQuery(
+          data: mq.copyWith(
+            size: Size(vw, vh),
+            padding: EdgeInsets.zero,
+            viewPadding: EdgeInsets.zero,
+            viewInsets: EdgeInsets.zero,
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -41,7 +78,7 @@ class _AppState extends State<App> {
       builder: (context, child) => Stack(
         fit: StackFit.expand,
         children: [
-          child ?? const SizedBox.shrink(),
+          _tvScale(context, child ?? const SizedBox.shrink()),
           if (_intro)
             IntroOverlay(onDone: () {
               if (mounted) setState(() => _intro = false);

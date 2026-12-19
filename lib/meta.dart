@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'catalog.dart';
+import 'perf.dart';
 import 'store.dart';
 import 'xtream.dart';
 
@@ -320,6 +321,8 @@ class MetaStore extends ChangeNotifier {
 
   final Map<String, Meta> data = {};
   bool scanning = false;
+  /// Oynatıcı açıkken tarama durur (video akıcı kalsın).
+  bool paused = false;
   int done = 0;
   int total = 0;
   int version = 0;
@@ -426,6 +429,9 @@ class MetaStore extends ChangeNotifier {
       var next = 0;
       Future<void> worker() async {
         while (!_cancel) {
+          while ((paused || kPlayerOpen) && !_cancel) {
+            await Future.delayed(const Duration(seconds: 1));
+          }
           final i = next++;
           if (i >= tasks.length) return;
           final t = tasks[i];
@@ -436,12 +442,13 @@ class MetaStore extends ChangeNotifier {
             if (meta != null) data[t.key] = meta;
           } catch (_) {}
           done++;
+          if (kLite) await Future.delayed(const Duration(milliseconds: 30));
           if (done % 25 == 0) _notifySoon();
           if (done % 200 == 0) await _save();
         }
       }
 
-      final workers = key.isEmpty ? 6 : 8;
+      final workers = kLite ? 2 : (key.isEmpty ? 6 : 8);
       await Future.wait([for (var i = 0; i < workers; i++) worker()]);
       await _applyImdb();
       await _save();
