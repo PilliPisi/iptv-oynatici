@@ -240,14 +240,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _scheduleHide();
     if (!_item.isLive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _controls) _seekFocus.requestFocus();
+        if (mounted && _controls && !_desktop) _seekFocus.requestFocus();
       });
     }
   }
 
   void _scheduleHide() {
     _hideControlsTimer?.cancel();
-    _hideControlsTimer = Timer(const Duration(seconds: 8), () {
+    _hideControlsTimer = Timer(Duration(seconds: _desktop ? 3 : 8), () {
       // Duraklatılmışken menü açık kalır.
       if (mounted && !_player.state.playing) {
         _scheduleHide();
@@ -501,6 +501,100 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   String _seekHint = '';
+  double _rate = 1.0;
+
+  void _togglePlay() {
+    final was = _player.state.playing;
+    _player.playOrPause();
+    _hint(was ? '❚❚' : '▶');
+  }
+
+  void _setRate(double r) {
+    _rate = r;
+    _player.setRate(r);
+    _hint('Hız ${r == r.roundToDouble() ? r.toInt() : r}x');
+    setState(() {});
+  }
+
+  void _stepRate(int dir) {
+    const rates = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+    var i = rates.indexWhere((x) => x >= _rate - 0.001);
+    if (i < 0) i = rates.length - 1;
+    i = (i + dir).clamp(0, rates.length - 1);
+    _setRate(rates[i]);
+  }
+
+  /// Masaüstü: YouTube kısayolları (boşluk/K, J/L, oklar, M, F, 0-9, Shift+< >).
+  KeyEventResult? _desktopKey(KeyEvent e) {
+    final k = e.logicalKey;
+    final down = e is KeyDownEvent;
+    final rep = e is KeyRepeatEvent;
+    if (!down && !rep) return null;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    void seek(bool fwd, double sec) {
+      if (_item.isLive) return;
+      _moveSeek(fwd, sec);
+      _hint('${fwd ? '▶▶' : '◀◀'} ${sec.round()} sn');
+    }
+
+    if (down && k == LogicalKeyboardKey.keyK) {
+      _togglePlay();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.keyJ) {
+      seek(false, 10);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.keyL) {
+      seek(true, 10);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowLeft) {
+      seek(false, 5);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowRight) {
+      seek(true, 5);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
+      final v = (_volume + (k == LogicalKeyboardKey.arrowUp ? 5 : -5))
+          .clamp(0.0, 100.0)
+          .toDouble();
+      _setVolume(v, persist: true);
+      _hint('Ses %${v.round()}');
+      return KeyEventResult.handled;
+    }
+    if (down && shift && k == LogicalKeyboardKey.period) {
+      _stepRate(1);
+      return KeyEventResult.handled;
+    }
+    if (down && shift && k == LogicalKeyboardKey.comma) {
+      _stepRate(-1);
+      return KeyEventResult.handled;
+    }
+    if (down && !_item.isLive) {
+      final dur = _player.state.duration;
+      final digit = {
+        LogicalKeyboardKey.digit0: 0, LogicalKeyboardKey.digit1: 1,
+        LogicalKeyboardKey.digit2: 2, LogicalKeyboardKey.digit3: 3,
+        LogicalKeyboardKey.digit4: 4, LogicalKeyboardKey.digit5: 5,
+        LogicalKeyboardKey.digit6: 6, LogicalKeyboardKey.digit7: 7,
+        LogicalKeyboardKey.digit8: 8, LogicalKeyboardKey.digit9: 9,
+      }[k];
+      if (digit != null && dur > Duration.zero) {
+        _player.seek(dur * (digit / 10));
+        _hint('%${digit * 10}');
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.home) {
+        _player.seek(Duration.zero);
+        return KeyEventResult.handled;
+      }
+    }
+    return null;
+  }
+
   Timer? _seekHintTimer;
 
   void _hint(String t) {
@@ -638,6 +732,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       return KeyEventResult.handled;
     }
+    if (_desktop) {
+      final r = _desktopKey(e);
+      if (r != null) return r;
+    }
     if (_controls) {
       // Menü açıkken tuşlar düğmeler arasında gezinir.
       _scheduleHide();
@@ -698,7 +796,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
         focusNode: _root,
         autofocus: true,
         onKeyEvent: _onKey,
-        child: Listener(
+        child: MouseRegion(
+          cursor: (_desktop && !_controls)
+              ? SystemMouseCursors.none
+              : MouseCursor.defer,
+          onHover: (_) {
+            if (!_desktop) return;
+            if (_controls) {
+              _scheduleHide();
+            } else {
+              _showControls();
+            }
+          },
+          child: Listener(
           onPointerSignal: (e) {
             if (e is PointerScrollEvent) {
               _setVolume(_volume + (e.scrollDelta.dy < 0 ? 5 : -5),
@@ -707,7 +817,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => _controls ? _hideControls() : _showControls(),
+            onTap: () {
+              if (_desktop) {
+                _togglePlay();
+                _showControls();
+              } else {
+                _controls ? _hideControls() : _showControls();
+              }
+            },
+            onDoubleTap: _desktop ? _toggleFullscreen : null,
             onVerticalDragEnd: (d) {
               if (!_item.isLive) return;
               final v = d.primaryVelocity ?? 0;
@@ -766,6 +884,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ],
             ),
           ),
+        ),
         ),
       ),
       ),
@@ -920,7 +1039,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 child: Focus(
                   focusNode: _seekFocus,
-                  autofocus: true,
+                  autofocus: !_desktop,
                   onKeyEvent: _seekKeys,
                   child: Builder(builder: (ctx) {
                     final f = Focus.of(ctx).hasFocus;
@@ -952,7 +1071,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       (snap.data ?? false) ? Icons.pause : Icons.play_arrow,
                       _player.playOrPause,
                       size: 34,
-                      autofocus: !vod,
+                      autofocus: !vod && !_desktop,
                       tooltip: 'Oynat / Duraklat',
                     ),
                   ),
@@ -1028,6 +1147,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     },
                   ),
                   const SizedBox(width: 10),
+                  if (vod && _desktop)
+                    PopupMenuButton<double>(
+                      tooltip: 'Oynatma hızı (Shift + < >)',
+                      onSelected: _setRate,
+                      itemBuilder: (_) => [
+                        for (final r in const [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
+                          CheckedPopupMenuItem<double>(
+                              value: r, checked: r == _rate, child: Text('${r}x')),
+                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Text('${_rate}x',
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
                   GlassButton(
                     height: 34,
                     icon: Icons.auto_awesome,
