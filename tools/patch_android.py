@@ -12,6 +12,7 @@ if "usesCleartextTraffic" not in s:
 
 extra = (
     '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+    '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n'
     '    <uses-feature android:name="android.software.leanback" android:required="false"/>\n'
     '    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>\n'
 )
@@ -34,4 +35,26 @@ for needle in ("LEANBACK_LAUNCHER", "android.permission.INTERNET", "usesCleartex
         sys.exit(1)
 
 p.write_text(s, encoding="utf-8")
+# Sabit imza: anahtar GitHub'da gizli saklanır; yoksa varsayılan imza kullanılır.
+g = pathlib.Path("android/app/build.gradle.kts")
+gs = g.read_text(encoding="utf-8")
+if "KEYSTORE_PATH" not in gs:
+    block = """    signingConfigs {
+        create("aybk") {
+            val ks = System.getenv("KEYSTORE_PATH")
+            if (ks != null && ks.isNotEmpty()) {
+                storeFile = file(ks)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "aybk"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
+    }
+"""
+    gs = gs.replace("    buildTypes {", block + "    buildTypes {", 1)
+    gs = gs.replace(
+        'signingConfig = signingConfigs.getByName("debug")',
+        'signingConfig = if (System.getenv("KEYSTORE_PATH").isNullOrEmpty()) signingConfigs.getByName("debug") else signingConfigs.getByName("aybk")',
+    )
+    g.write_text(gs, encoding="utf-8")
 print("Android manifest hazır")

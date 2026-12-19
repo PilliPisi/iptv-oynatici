@@ -6,6 +6,7 @@ import '../meta.dart';
 import '../media_widgets.dart';
 import '../play_item.dart';
 import '../star_loader.dart';
+import '../updater.dart';
 import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -106,6 +107,10 @@ class _HomeScreenState extends State<HomeScreen> {
     _meta.addListener(_onMeta);
     _meta.load();
     _catalog.load();
+    // Açılışta yeni sürüm var mı diye bak (animasyon bittikten sonra).
+    Future.delayed(const Duration(seconds: 8), () {
+      if (mounted) checkForUpdate(context);
+    });
   }
 
   void _onCatalog() {
@@ -327,6 +332,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+          IconButton(
+            tooltip: 'Güncellemeyi denetle',
+            icon: const Icon(Icons.system_update_alt),
+            onPressed: () => checkForUpdate(context, manual: true),
+          ),
           IconButton(
             tooltip: 'Film ve dizi bilgileri (TMDB anahtarı)',
             icon: const Icon(Icons.tune),
