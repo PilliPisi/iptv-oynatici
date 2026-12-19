@@ -137,6 +137,7 @@ class MediaCard extends StatelessWidget {
   final bool fav;
   final VoidCallback onTap;
   final VoidCallback onFav;
+  final String? badge;
 
   const MediaCard({
     super.key,
@@ -146,6 +147,7 @@ class MediaCard extends StatelessWidget {
     required this.onTap,
     required this.onFav,
     this.subtitle,
+    this.badge,
     this.watch = Watch.none,
     this.fraction = 0,
   });
@@ -182,6 +184,24 @@ class MediaCard extends StatelessWidget {
                           backgroundColor: Colors.black54,
                           color: Colors.redAccent,
                         ),
+                      ),
+                    ),
+                  if (badge != null)
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.black87,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(badge!,
+                            style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.amber)),
                       ),
                     ),
                   Positioned(

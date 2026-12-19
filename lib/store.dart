@@ -38,6 +38,7 @@ class Store extends ChangeNotifier {
   final Map<String, Map<String, dynamic>> favSnaps = {};
   final Map<String, Progress> progress = {};
   double volume = 100;
+  String tmdbKey = '';
 
   Store._(this._p);
 
@@ -70,7 +71,13 @@ class Store extends ChangeNotifier {
       }
     } catch (_) {}
     s.volume = s._p.getDouble('volume') ?? 100;
+    s.tmdbKey = s._p.getString('tmdb_key') ?? '';
     return s;
+  }
+
+  Future<void> saveTmdbKey(String key) async {
+    tmdbKey = key.trim();
+    await _p.setString('tmdb_key', tmdbKey);
   }
 
   Future<void> setAccount(Account? a) async {

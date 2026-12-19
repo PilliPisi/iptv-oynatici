@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../catalog.dart';
+import '../filtering.dart';
+import '../meta.dart';
 import '../media_widgets.dart';
 import '../play_item.dart';
 import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import '../xtream.dart';
+import 'filter_dialog.dart';
 import 'player_screen.dart';
 import 'series_screen.dart';
 import 'sidebar.dart';
@@ -54,6 +57,21 @@ class _HomeScreenState extends State<HomeScreen> {
   String _query = '';
   bool _sidebarOpen = true;
 
+  late final MetaStore _meta = MetaStore(
+    client: _catalog.client,
+    cacheKey: widget.store.account!.cacheKey,
+    tmdbKey: widget.store.tmdbKey,
+  );
+  bool _scanStarted = false;
+  final Map<HomeTab, MediaFilter> _filters = {
+    HomeTab.movies: const MediaFilter(),
+    HomeTab.series: const MediaFilter(),
+  };
+  List<Entry<Movie>>? _movieEntries;
+  String _movieEntriesSig = '';
+  List<Entry<Series>>? _seriesEntries;
+  String _seriesEntriesSig = '';
+
   static const _labels = {
     HomeTab.live: 'Canlı TV',
     HomeTab.movies: 'Filmler',
@@ -69,16 +87,31 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _catalog.addListener(_onCatalog);
+    _meta.addListener(_onMeta);
+    _meta.load();
     _catalog.load();
   }
 
   void _onCatalog() {
+    if (!mounted) return;
+    setState(() {});
+    if (!_scanStarted &&
+        !_catalog.refreshing &&
+        (_catalog.movies.isNotEmpty || _catalog.series.isNotEmpty)) {
+      _scanStarted = true;
+      _meta.scan(_catalog);
+    }
+  }
+
+  void _onMeta() {
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     _catalog.removeListener(_onCatalog);
+    _meta.removeListener(_onMeta);
+    _meta.dispose();
     _catalog.dispose();
     _searchCtl.dispose();
     super.dispose();
@@ -231,6 +264,23 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+          if (_meta.scanning && _meta.total > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Tooltip(
+                message: 'Film ve dizi bilgileri taranıyor',
+                child: Chip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text('Taranıyor ${_meta.done}/${_meta.total}',
+                      style: const TextStyle(fontSize: 12)),
+                ),
+              ),
+            ),
+          IconButton(
+            tooltip: 'Film ve dizi bilgileri (TMDB anahtarı)',
+            icon: const Icon(Icons.tune),
+            onPressed: _openMetaSettings,
+          ),
           if (_catalog.refreshing)
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 14),
@@ -253,6 +303,74 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _openMetaSettings() async {
+    final key = await showMetaSettings(context, _store.tmdbKey, _meta);
+    if (key == null || !mounted) return;
+    await _store.saveTmdbKey(key);
+    _meta.tmdbKey = key;
+    if (!_meta.scanning) _meta.scan(_catalog);
+  }
+
+  Future<void> _openFilter(HomeTab t) async {
+    final isMovie = t == HomeTab.movies;
+    final genres = isMovie
+        ? buildGenreList(_movieList())
+        : buildGenreList(_seriesList());
+    final actors = isMovie
+        ? buildActorIndex(_movieList())
+        : buildActorIndex(_seriesList());
+    final total = isMovie ? _catalog.movies.length : _catalog.series.length;
+    final info = _meta.scanning
+        ? 'Tarama sürüyor (${_meta.done}/${_meta.total}); sonuçlar tarama ilerledikçe çoğalır.'
+        : 'Toplam $total yapım. Türü bilinen: ${genres.isEmpty ? 0 : (isMovie ? _movieList() : _seriesList()).where((e) => e.genres.isNotEmpty).length}.';
+    final res = await showDialog<MediaFilter>(
+      context: context,
+      builder: (_) => FilterDialog(
+        initial: _filters[t]!,
+        genres: genres,
+        actors: actors,
+        noun: isMovie ? 'film' : 'dizi',
+        info: info,
+      ),
+    );
+    if (res != null && mounted) setState(() => _filters[t] = res);
+  }
+
+  String _catName(List<ChannelCategory> cats, String id) {
+    for (final c in cats) {
+      if (c.id == id) return c.name;
+    }
+    return '';
+  }
+
+  List<Entry<Movie>> _movieList() {
+    final sig =
+        '${identityHashCode(_catalog.movies)}|${_catalog.movies.length}|${_meta.version}|${_catalog.movieCats.length}';
+    if (_movieEntries == null || sig != _movieEntriesSig) {
+      final names = {for (final c in _catalog.movieCats) c.id: c.name};
+      _movieEntries = [
+        for (final m in _catalog.movies)
+          movieEntry(m, _meta.of('m:${m.id}'), names[m.categoryId] ?? ''),
+      ];
+      _movieEntriesSig = sig;
+    }
+    return _movieEntries!;
+  }
+
+  List<Entry<Series>> _seriesList() {
+    final sig =
+        '${identityHashCode(_catalog.series)}|${_catalog.series.length}|${_meta.version}|${_catalog.seriesCats.length}';
+    if (_seriesEntries == null || sig != _seriesEntriesSig) {
+      final names = {for (final c in _catalog.seriesCats) c.id: c.name};
+      _seriesEntries = [
+        for (final s in _catalog.series)
+          seriesEntry(s, _meta.of('s:${s.id}'), names[s.categoryId] ?? ''),
+      ];
+      _seriesEntriesSig = sig;
+    }
+    return _seriesEntries!;
   }
 
   void _selectTab(HomeTab t) {
@@ -315,6 +433,38 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
+          if (_tab == HomeTab.movies || _tab == HomeTab.series)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Pressable(
+                radius: BorderRadius.circular(10),
+                onTap: () => _openFilter(_tab),
+                builder: (_, __) {
+                  final f = _filters[_tab]!;
+                  return Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: f.active ? kAccent : kSurface,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.filter_list, size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          f.filterCount > 0
+                              ? 'Filtre (${f.filterCount})'
+                              : 'Filtre',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
           if (hasCats)
             Padding(
               padding: const EdgeInsets.only(right: 16),
@@ -432,34 +582,118 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ----- Filmler -----
 
+  Widget _banner(String text) => Container(
+        margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF3A2A12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.amber.withOpacity(0.6)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.info_outline, color: Colors.amber),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(text,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
+      );
+
+  Widget _header(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Text(t,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+      );
+
+  Widget _filteredGrid<T>(
+    FilterResult<T> r,
+    MediaFilter f,
+    String noun,
+    Widget Function(Entry<T>) card,
+  ) {
+    if (r.together.isEmpty && r.rest.isEmpty && !r.noTogether) {
+      return _empty(_meta.scanning
+          ? 'Sonuç bulunamadı. Tarama sürüyor, biraz sonra tekrar dene.'
+          : 'Bu filtrelere uyan $noun bulunamadı.');
+    }
+    final slivers = <Widget>[];
+    void grid(List<Entry<T>> l) {
+      slivers.add(SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        sliver: SliverGrid(
+          gridDelegate: _posterGrid,
+          delegate: SliverChildBuilderDelegate((_, i) => card(l[i]),
+              childCount: l.length),
+        ),
+      ));
+    }
+
+    final multi = f.actors.length >= 2;
+    if (multi) {
+      if (r.noTogether) {
+        slivers.add(SliverToBoxAdapter(
+            child: _banner('Birlikte oynadıkları bir $noun bulunamadı')));
+      } else {
+        slivers.add(SliverToBoxAdapter(
+            child: _header('Birlikte oynadıkları (${r.together.length})')));
+        grid(r.together);
+      }
+      if (r.rest.isNotEmpty) {
+        slivers.add(SliverToBoxAdapter(
+            child: _header('Seçili oyuncuların diğer yapımları (${r.rest.length})')));
+        grid(r.rest);
+      }
+    } else {
+      grid(r.rest);
+    }
+    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 24)));
+    return CustomScrollView(slivers: slivers);
+  }
+
+  String? _badge(double rating, bool imdb) {
+    if (rating <= 0) return null;
+    return imdb
+        ? 'IMDb ${rating.toStringAsFixed(1)}'
+        : '★ ${rating.toStringAsFixed(1)}';
+  }
+
   Widget _moviesContent() {
     if (_catalog.movies.isEmpty) {
       return _catalog.refreshing ? _loading() : _empty('Film bulunamadı.');
     }
     final q = normalizeText(_query.trim());
     final cat = _cat[HomeTab.movies]!;
-    final List<Movie> list;
+    final f = _filters[HomeTab.movies]!;
+    var base = _movieList();
     if (q.isNotEmpty) {
-      list = _catalog.movies.where((m) => m.search.contains(q)).toList();
-    } else if (cat == 'all') {
-      list = _catalog.movies;
-    } else {
-      list = _catalog.movies.where((m) => m.categoryId == cat).toList();
+      base = base.where((e) => e.item.search.contains(q)).toList();
+    } else if (cat != 'all') {
+      base = base.where((e) => e.item.categoryId == cat).toList();
     }
-    if (list.isEmpty) return _empty('Sonuç bulunamadı');
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      gridDelegate: _posterGrid,
-      itemCount: list.length,
-      itemBuilder: (_, i) => _movieCard(list[i]),
-    );
+    if (!f.active) {
+      if (base.isEmpty) return _empty('Sonuç bulunamadı');
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        gridDelegate: _posterGrid,
+        itemCount: base.length,
+        itemBuilder: (_, i) => _movieCard(base[i].item,
+            badge: _badge(base[i].rating, base[i].imdb)),
+      );
+    }
+    final r = applyFilter<Movie>(base, f);
+    return _filteredGrid<Movie>(r, f, 'film',
+        (e) => _movieCard(e.item, badge: _badge(e.rating, e.imdb)));
   }
 
-  Widget _movieCard(Movie m) {
+  Widget _movieCard(Movie m, {String? badge}) {
     final key = 'movie:${m.id}';
     return MediaCard(
       image: m.poster,
       title: m.name,
+      badge: badge,
       watch: _store.watchOf(key),
       fraction: _store.fractionOf(key),
       fav: _store.isFav(key),
@@ -476,28 +710,34 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     final q = normalizeText(_query.trim());
     final cat = _cat[HomeTab.series]!;
-    final List<Series> list;
+    final f = _filters[HomeTab.series]!;
+    var base = _seriesList();
     if (q.isNotEmpty) {
-      list = _catalog.series.where((s) => s.search.contains(q)).toList();
-    } else if (cat == 'all') {
-      list = _catalog.series;
-    } else {
-      list = _catalog.series.where((s) => s.categoryId == cat).toList();
+      base = base.where((e) => e.item.search.contains(q)).toList();
+    } else if (cat != 'all') {
+      base = base.where((e) => e.item.categoryId == cat).toList();
     }
-    if (list.isEmpty) return _empty('Sonuç bulunamadı');
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      gridDelegate: _posterGrid,
-      itemCount: list.length,
-      itemBuilder: (_, i) => _seriesCard(list[i]),
-    );
+    if (!f.active) {
+      if (base.isEmpty) return _empty('Sonuç bulunamadı');
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        gridDelegate: _posterGrid,
+        itemCount: base.length,
+        itemBuilder: (_, i) => _seriesCard(base[i].item,
+            badge: _badge(base[i].rating, base[i].imdb)),
+      );
+    }
+    final r = applyFilter<Series>(base, f);
+    return _filteredGrid<Series>(r, f, 'dizi',
+        (e) => _seriesCard(e.item, badge: _badge(e.rating, e.imdb)));
   }
 
-  Widget _seriesCard(Series s) {
+  Widget _seriesCard(Series s, {String? badge}) {
     final key = 'series:${s.id}';
     return MediaCard(
       image: s.cover,
       title: s.name,
+      badge: badge,
       fav: _store.isFav(key),
       onTap: () => _openSeries(s),
       onFav: () => _store.toggleFav(key),

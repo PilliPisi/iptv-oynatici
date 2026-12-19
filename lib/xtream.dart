@@ -18,6 +18,19 @@ String normalizeText(String s) {
 
 String _s(dynamic v) => v == null ? '' : v.toString().trim();
 int _i(dynamic v) => int.tryParse(_s(v)) ?? 0;
+double _d(dynamic v) => double.tryParse(_s(v)) ?? 0;
+
+/// "2019-05-01" ya da "2019" gibi bir metinden yılı çıkarır (bulamazsa 0).
+int yearFromDate(String s) {
+  final m = RegExp(r'(19|20)\d{2}').firstMatch(s);
+  return m == null ? 0 : int.parse(m.group(0)!);
+}
+
+/// Sadece "Film Adı (2019)" ya da "[2019]" biçimindeki yılı alır.
+int yearFromTitle(String s) {
+  final m = RegExp(r'[\[\(]((19|20)\d{2})[\]\)]').firstMatch(s);
+  return m == null ? 0 : int.parse(m.group(1)!);
+}
 
 class Account {
   final String server;
@@ -82,6 +95,9 @@ class Movie {
   final String categoryId;
   final String ext;
   final int added;
+  final double rating;
+  final int tmdbId;
+  final int year;
   final String search;
 
   Movie({
@@ -91,6 +107,9 @@ class Movie {
     required this.categoryId,
     required this.ext,
     required this.added,
+    this.rating = 0,
+    this.tmdbId = 0,
+    this.year = 0,
   }) : search = normalizeText(name);
 }
 
@@ -100,6 +119,12 @@ class Series {
   final String cover;
   final String categoryId;
   final String plot;
+  final String genre;
+  final String cast;
+  final int year;
+  final double rating;
+  final int tmdbId;
+  final int added;
   final String search;
 
   Series({
@@ -108,6 +133,12 @@ class Series {
     required this.cover,
     required this.categoryId,
     required this.plot,
+    this.genre = '',
+    this.cast = '',
+    this.year = 0,
+    this.rating = 0,
+    this.tmdbId = 0,
+    this.added = 0,
   }) : search = normalizeText(name);
 }
 
@@ -171,6 +202,11 @@ List<Movie> parseMovies(String body) {
       categoryId: _s(e['category_id']),
       ext: ext.isEmpty ? 'mp4' : ext,
       added: _i(e['added']),
+      rating: _d(e['rating']),
+      tmdbId: _i(e['tmdb'] ?? e['tmdb_id']),
+      year: _i(e['year']) > 0
+          ? _i(e['year'])
+          : yearFromTitle(_s(e['name'])),
     ));
   }
   return out;
@@ -190,6 +226,13 @@ List<Series> parseSeries(String body) {
       cover: _s(e['cover']),
       categoryId: _s(e['category_id']),
       plot: _s(e['plot']),
+      genre: _s(e['genre']),
+      cast: _s(e['cast']),
+      year: yearFromDate(
+          _s(e['releaseDate'] ?? e['release_date'] ?? e['releasedate'])),
+      rating: _d(e['rating']),
+      tmdbId: _i(e['tmdb'] ?? e['tmdb_id']),
+      added: _i(e['last_modified']),
     ));
   }
   return out;
